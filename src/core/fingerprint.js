@@ -12,7 +12,7 @@
  *        - repeated data rows collapse  (6 product links == 1 "product link")
  * Headings are used for labels only, never for identity.
  */
-import { createHash } from 'node:crypto';
+import { hash } from './hash.js';
 
 export const DEFAULT_CONFIG = {
   /** collapse a group of same-structure elements once it has this many distinct names */
@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG = {
   testedBy: ['manual', 'playwright'],
 };
 
-export const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 10);
+export { hash };
 
 const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{16,}|[A-Za-z0-9_-]{20,})$/;
 const normPath = (p) => p.split('/').map((s) => (ID_SEGMENT.test(s) ? ':id' : s)).join('/') || '/';

@@ -44,3 +44,31 @@ Append-only. One section per working session: what was asked, what was built, wh
 - The sandbox had Chrome for Testing at `/usr/bin/google-chrome`; `launchBrowser()` falls back to it. Elsewhere use `npx playwright install chromium`.
 - CDNs were blocked in the sandbox; use `tapgraph view --offline` to look at reports there.
 - `npm run demo` takes about 2.5 minutes at 600 actions.
+
+## Session 1, part 2 — 2026-12-11 — v0.2, the co-pilot
+
+**Asked**: second message in `00-original-brief.md`.
+
+**Built**
+
+1. Browser-safe core (`src/core/hash.js`), synced into `extension/core/`.
+2. Code model: format, validation, merge, comparison with the map (`src/core/expected.js`, `docs/EXPECTED-MODEL.md`).
+3. Live advice engine (`src/core/live.js`).
+4. Chrome side panel replacing the popup; on-page outlines drawn by the page agent.
+5. `tapgraph serve` hub and `tapgraph mcp` (stdio MCP: live, wait_for_activity, history, gaps, hint).
+6. `tapgraph code-scan`, `setup status|next|done`, `model merge|check`, `gaps`.
+7. Playbooks `agent/SETUP.md` and `agent/COPILOT.md`, Claude Code command wrappers in `.claude/commands/`.
+8. Demo code model `examples/demo-app/expected-model.json`, written by the agent in this session by reading the demo's two source files as the playbook prescribes.
+
+**Verified**: 21 tests. The side-panel test loads the map and model, records a tester applying a coupon and removing the item, checks that the panel says "in the middle of: Coupon outlives the item", follows its next steps, and checks that the panel reports the JS error with a bug report.
+
+**Not verified** (say so to anyone who asks)
+
+- The MCP server with Claude Code itself; only a scripted JSON-RPC client.
+- `agent/SETUP.md` on anything larger than the demo.
+- The side panel opened as a real side panel by a human; the test opens `panel.html` as a tab.
+
+**Things that surprised us**
+
+- Site-wide menu links dominate "to try" on every screen; they are now listed after page-body touch points and tagged.
+- The demo model found two hazards (sticky return target, orders after sign out) that never throw an error. The crawler flags the first only as "Sign in does not always lead to the same place" and cannot reach the second at all (it never presses Sign out).

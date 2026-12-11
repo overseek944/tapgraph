@@ -72,3 +72,54 @@ test('chrome extension: records a manual session end to end', opts, async (t) =>
     assert.equal(analyze(g).summary.transitions.tested, 3);
   } finally { server.close(); await context.close(); }
 });
+
+test('co-pilot side panel: live advice from the team map and the code model, with on-page marks', opts, async (t) => {
+  const { readFileSync } = await import('node:fs');
+  const ext = fileURLToPath(new URL('../extension', import.meta.url));
+  const model = JSON.parse(readFileSync(new URL('../examples/demo-app/expected-model.json', import.meta.url), 'utf8'));
+  const { server, url } = await startDemo(0);
+  let context;
+  try {
+    const map = buildGraph([await happyPath(url, join(tmp, 'happy-map.json'))]);
+    try {
+      context = await chromium.launchPersistentContext(join(tmp, 'profile-panel'), {
+        headless: false, executablePath: process.env.TAPGRAPH_CHROME || '/usr/bin/google-chrome',
+        args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
+      });
+    } catch (e) { return t.skip('cannot launch Chrome with an extension'); }
+    const sw = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 10000 }).catch(() => null);
+    if (!sw) return t.skip('this Chrome build does not load unpacked extensions from the command line');
+    await sw.evaluate((data) => chrome.storage.local.set(data), { map, model });
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.getByRole('link', { name: 'Enamel mug' }).waitFor();
+    await sw.evaluate(async (u) => { const [tab] = await chrome.tabs.query({ url: u + '*' }); await self.startRecording(tab.id, { tester: 'e2e' }); }, url);
+    await page.waitForTimeout(700);
+    const step = async (fn) => { await fn(); await page.waitForTimeout(650); };
+    await step(() => page.getByRole('button', { name: 'Add to cart' }).first().click());
+    await step(() => page.getByRole('link', { name: /Cart/ }).click());
+    await step(() => page.getByPlaceholder('Coupon code').fill('SAVE10'));
+    await step(() => page.getByRole('button', { name: 'Apply coupon' }).click());
+    await step(() => page.getByRole('button', { name: 'Remove', exact: true }).click());
+
+    const panel = await context.newPage();
+    await panel.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
+    await panel.getByText('You are on').waitFor({ timeout: 8000 });
+    const text = await panel.locator('#main').innerText();
+    assert.match(text, /YOU ARE IN THE MIDDLE OF[\s\S]*Coupon outlives the item it was applied to/i);
+    assert.match(text, /press Continue shopping on Cart/);
+    assert.match(text, /NEVER TESTED\s*Continue shopping/);          // nobody on the team has pressed it from the empty cart
+    assert.match(text, /WHOLE APP, FROM THE CODE[\s\S]*\/4 risky sequences/i);
+    await page.waitForTimeout(400);
+    assert.ok(await page.locator('[data-tapgraph-overlay] > div').count() >= 1, 'untested touch points are outlined on the page');
+    // finishing the risky sequence trips the planted bug, and the panel says so with steps
+    await page.bringToFront();
+    await step(() => page.getByRole('link', { name: 'Continue shopping' }).click());
+    await step(() => page.getByRole('button', { name: 'Add to cart' }).first().click());
+    await step(() => page.getByRole('link', { name: /Cart/ }).click());
+    await panel.getByText('Something went wrong').waitFor({ timeout: 8000 });
+    const after = await panel.locator('#main').innerText();
+    assert.match(after, /Cannot read properties of undefined/);
+    assert.match(after, /Copy bug report/);
+  } finally { server.close(); if (context) await context.close(); }
+});

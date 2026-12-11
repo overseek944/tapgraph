@@ -17,15 +17,31 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 - [x] Demo shop with two planted flow bugs; both are found by `npm run demo`
 - [x] 16 tests, including real-browser crawl, Playwright recorder and the extension
 
+## Done (v0.2, 2026-12-11): the co-pilot
+
+- [x] Core runs unchanged in Node and in the extension
+- [x] Code model: format, validation, merge, comparison with the map, `tapgraph gaps`
+- [x] `tapgraph code-scan` + resumable setup queue; playbook `agent/SETUP.md`
+- [x] Live advice engine; Chrome side panel with on-page outlines, journeys/hazards in progress, live error reports
+- [x] `tapgraph serve` hub and `tapgraph mcp`; playbook `agent/COPILOT.md`
+- [x] Demo code model with four hazards; 21 tests including the side panel in a real browser
+
 ## Next
 
+0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
+
 1. [ ] **Minimise repro recipes** (`tasks/01-minimise-recipes.md`). Findings carry the shortest *recorded* path, often 25–45 steps. Replay with steps removed (delta debugging) until the finding still reproduces: the demo's `price` error should come out at about 7 steps. Highest value per effort; it turns a crawl finding into a bug report.
-2. [ ] **Try it on a real app and fix what breaks** (`tasks/02-real-app-trial.md`). Everything so far is validated on a 9-screen demo. Expect to adjust state abstraction defaults, login handling, and crawl budget. Write down every tuning step.
+2. [ ] *(superseded by item 0)* **Try it on a real app and fix what breaks** (`tasks/02-real-app-trial.md`). Everything so far is validated on a 9-screen demo. Expect to adjust state abstraction defaults, login handling, and crawl budget. Write down every tuning step.
 3. [ ] **Auth and setup hooks** (`tasks/03-session-setup.md`). Start crawls logged in (Playwright `storageState`), run a reset hook between sessions (URL or script) so server state does not leak, per-role crawls.
 4. [ ] **Manual-session quality**: detect typed URLs and reloads as their own actions; pause/resume; show the tester live "new ground covered" feedback in the extension popup; label a trace with a ticket.
 5. [ ] **Charter runner mode in the extension**: load `charters.json`, show the next step as an overlay, tick steps as the tester performs them, flag "did not land where expected" in one click.
 6. [ ] **Diff in the viewer**: load a baseline graph, colour new/changed/removed screens and actions, and rank charters toward what changed in this build.
 7. [ ] **CI**: `tapgraph crawl` + `build` + `diff` against the main-branch graph on every PR; fail on new JS-error or failed-request findings; publish the HTML map as an artifact.
+
+8. [ ] **Agent turns**: let the agent (or the built-in explorer) take the next N untested actions in the tester's own tab, visibly, pausable, stopping whenever a login or a judgement is needed. Deny list and tester confirmation required.
+9. [ ] **Code model in the HTML report** and hazards as first-class charters.
+10. [ ] **Model refresh from a git diff**: re-read only the units a PR touched; show testers "changed in this build" first.
+11. [ ] **Session list in the side panel** (today only the current session is shown; older ones stay in storage until cleared).
 
 ## Later
 
@@ -41,6 +57,7 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 
 ## Open questions for the owner
 
+- Should the repo be made public now? The first brief said private until decided; the second said "so that anyone can access".
 - License (Apache-2.0 vs MIT) and the public name; `tapgraph` should be checked against npm and trademarks before publishing.
 - Is the first real target app a SPA, server-rendered, or both? It changes priorities 2–4.
 - Should manual traces be attributable to individual testers in reports, or anonymous?

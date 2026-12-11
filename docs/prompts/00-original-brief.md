@@ -22,3 +22,27 @@ The owner's words, verbatim (typos included), from the session that created this
 - **Method**: a graph built from UI touch points and the action → behind-the-scenes reaction → next action chain, not from source code.
 - **Audience**: manual testers first.
 - **Constraints**: private repo for now, probably open source later; everything needed to continue (prompts, decisions, plan) lives in the repo; no reliance on the original session.
+
+---
+
+## 2026-12-11, second message (after seeing v0.1)
+
+> yes add it in github repo you have access to chrom so fdo it..
+>
+> i was thinking of somewhere agent picks over the screen of QA and QA keeps providing credentials at the pace whever needed and agent and QA both do a collective work of doing manual QA insteaad of just agent or just QA doing thungs at a time.. they can use their claude subsscirpiton .. for that.. so i thought you will build something on that note...
+>
+> and agent will find all the possible touch points show the journeys that agent figured out andalso show what sjourney QA is missing during the runtime in live when the QA is doing a QA on live URL anda not just localhost url... it should be possible in both URLs but baiscally it should be done in any URL and the setup should be something like agent will have the whole complex code base access so that agent knows priorly that there will be thesxe manty scsreens so maybe agent setup can take 3 or 4 hours or more to do for complex codebase that has 5 to 10 lakh lines of code.. and is very complex and  once th setup is done and agent is ready to do all the stuff and whenerv QA starts they hav the chrome extension so that they can test it in aand startthe chrome extension and this also strats and it keeps helping QA in all kinds of manner.., you ahve to understand this problem in tterms of that way that I told you and you have to build something like that.. which can make the life easier of QA...
+>
+> every single action and interactions hsould be in radar of agent so that our goal is that software is tested by manual QA with 100% effective quality..
+>
+> whatever is needed to prioerly setup is fine.. anyone can do it...  always assume that the codebase would be extrememly deep and very very complex... so build something meaningulf ... also dump it i github so that anyone can access...
+
+### How this was read
+
+- The product is a **live collaboration** between a tester and an agent during a manual session, not an offline report. v0.1's map becomes one input to it.
+- **The agent gets the codebase.** A long one-time setup (hours, for 5–10 lakh lines) is acceptable, so that the agent knows in advance every screen and touch point. This reverses the first brief's "not from the code" for the *inventory*; observation of the running UI stays the only thing that counts as tested.
+- **Live, on any URL** (production or localhost), through the Chrome extension: show all touch points, the journeys the agent worked out, and what the tester is missing, while they test.
+- **The tester supplies credentials when needed**; the agent never handles them.
+- **It runs on the team's own Claude subscription** (Claude Code), with a setup anyone can follow.
+- **Every action and interaction is on the agent's radar.** The goal is manual testing that is fully effective.
+- "dump it in github so that anyone can access": pushed to the private repo. Whether "anyone" means making the repo public was left as a question for the owner, because the first brief said to keep it private until decided.

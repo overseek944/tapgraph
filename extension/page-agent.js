@@ -256,6 +256,7 @@
   }
 
   function emitAction(type, target, extra) {
+    highlight(null);
     const before = snapshot('pre');           // capture phase: app handlers have not run yet
     lastSnapshotSig = sigOf(before);
     const el = target ? pointerTarget(target) : null;
@@ -305,12 +306,38 @@
     window.removeEventListener('change', onChange, true);
   }
 
+  // ---- co-pilot overlay: outline touch points the side panel wants the tester to notice ----
+  let overlay = null;
+  function highlight(items) {
+    if (overlay) overlay.remove();
+    overlay = null;
+    if (!items || !items.length) return 0;
+    overlay = document.createElement('div');
+    overlay.setAttribute('data-tapgraph-overlay', '');
+    overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647';
+    let n = 0;
+    for (const el of collect().found) {
+      const d = describe(el, -1);
+      const it = items.find((x) => x.role === d.role && x.struct === d.struct && (x.any || x.name === d.name));
+      if (!it) continue;
+      const r = el.getBoundingClientRect();
+      const box = document.createElement('div');
+      box.style.cssText = `position:fixed;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;border:2px solid ${it.color || '#d9480f'};border-radius:5px;box-shadow:0 0 0 3px ${it.color || '#d9480f'}33`;
+      overlay.appendChild(box);
+      n++;
+    }
+    document.documentElement.appendChild(overlay);
+    window.addEventListener('scroll', () => highlight(null), { once: true, capture: true });
+    return n;
+  }
+
   window.addEventListener('message', (m) => {
     if (m.source !== window || !m.data || m.data.source !== 'tapgraph-bridge') return;
     if (m.data.cmd === 'start') start();
     if (m.data.cmd === 'stop') stop();
+    if (m.data.cmd === 'highlight') highlight(m.data.items);
   });
 
-  window.__tapgraph = { version: 1, snapshot, settle, start, stop, el: (i) => els[i] || null };
+  window.__tapgraph = { version: 1, snapshot, settle, start, stop, highlight, el: (i) => els[i] || null };
   if (window.__tapgraphAutoStart) start();
 })();

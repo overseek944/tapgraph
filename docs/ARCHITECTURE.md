@@ -92,8 +92,32 @@ Greedy: from the entry state, breadth-first on the fine graph to the nearest ste
 
 One static HTML file with the data embedded. Graph via Cytoscape + dagre (CDN by default, inlined with `--offline`). Site-wide navigation and Back edges are hidden by default; edges with findings are never hidden.
 
+## Code model (`src/core/expected.js`, `src/setup/scan.js`, `agent/SETUP.md`)
+
+Format and matching rules: `docs/EXPECTED-MODEL.md`.
+
+- `tapgraph code-scan` is deterministic and knows nothing about the app: it counts, lists route-looking lines, and cuts the codebase into units of about 4,000 lines (big directories split by subdirectory, small sibling directories packed together), with a resumable queue under `.tapgraph/setup/`.
+- An agent follows `agent/SETUP.md`: orientation notes, then one part file per unit (screens and touch points), a deterministic merge, then a cross-cutting pass that derives journeys and hazards from who writes and who reads each piece of state.
+- `compareExpected(graphs, model)` reports screens/touch points/journeys/hazards as seen and tested or not, plus runtime screens the model does not know.
+
+## Live advice (`src/core/live.js`)
+
+`advise(prepare(map, model), sessionTrace)` is a pure function used by the side panel, the hub and tests. It rebuilds the session graph, finds the current state, and for each touch point computes: done in this session / tested in the map / crawler only / never, whether it is untested *right after the last action* (sequence gap), whether it has misbehaved before, and what the code model says it does. It also places the session inside every journey and hazard (steps matched in order) and lists errors with the steps that led to them.
+
+State ids must be identical in Node and in the browser, so `src/core` uses its own small hash (`hash.js`) and no Node APIs. `extension/core/` is a synced copy (`npm run sync:extension`; a test fails when stale).
+
+## Side panel (`extension/panel.js`) and hub (`src/server/`)
+
+- The service worker stores every event under its own key and, if a hub URL is set, mirrors it to `tapgraph serve`.
+- The panel re-runs `advise` on every storage change and asks the page agent to outline untested touch points.
+- `tapgraph serve` (127.0.0.1 only, extension origins only) keeps the live session, saves it as a trace, serves map and model, and holds hints.
+- `tapgraph mcp` is a dependency-free stdio MCP server that proxies to the hub: `live`, `wait_for_activity` (long poll), `history`, `gaps`, `hint`. The agent's behaviour is specified in `agent/COPILOT.md`.
+
 ## Known weak points (be honest about these)
 
+- The code-model playbook has only been executed on the 150-line demo. Its quality on a very large codebase is unproven.
+- The MCP server is tested with a scripted client, not yet with Claude Code.
+- Touch-point matching between model and runtime is by name; renamed or icon-only controls need `pattern` or will show as unmatched.
 - State abstraction is heuristic. Real apps will need config (`docs/CONFIG.md`) and better defaults.
 - Recipes for findings are recorded walks, not minimal ones. They can be 40 steps. Minimisation is the next roadmap item.
 - Server-side state is not reset between crawler sessions.

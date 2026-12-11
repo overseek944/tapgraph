@@ -20,6 +20,16 @@ No common tool shows manual QA the app as a graph of *actions and reactions* and
 4. The output is for **manual testers**: where to go next, in plain words, as short walks. Plus anything the recordings prove by themselves.
 5. **Hidden state is the enemy.** When the same visible screen plus the same action gives two different results, something invisible decided it. That is exactly where flow bugs are, so the tool hunts for it.
 
+## The shape of the product (updated 2026-12-11)
+
+The second brief made the form concrete: **a co-pilot beside the tester during a live session.**
+
+- Before any session, an agent spends as long as it needs (hours on a very large codebase) reading the code, and writes down what exists and which orders of actions look dangerous. This is the *code model*.
+- During a session, on any URL, the tester's every action and the app's every reaction is followed. The tester sees, live, what is untested here, which journey or risky sequence they are in the middle of, and what to do next. An agent with the code open can add hints that only the code justifies.
+- The tester stays in charge and supplies anything human (credentials, judgement). The agent never sees typed values.
+
+Code and observation have different jobs. **Code tells us what exists and what is risky. Only observation of the running UI tells us what was tested.** Neither the crawler nor the code model ever counts as coverage.
+
 ## Who it is for
 
 - Manual QA: a map, a to-do list of untested walks, and credit for what they covered.

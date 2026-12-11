@@ -117,8 +117,135 @@ test('viewer: data is embedded safely', () => {
   assert.ok(!html.includes('</script><b>x'));
 });
 
-test('extension ships the current page agent', () => {
-  const src = readFileSync(new URL('../src/agent/page-agent.js', import.meta.url), 'utf8');
-  const copy = readFileSync(new URL('../extension/page-agent.js', import.meta.url), 'utf8');
-  assert.equal(copy, src, 'run `npm run sync:extension`');
+test('extension ships current copies of the page agent and the core', async () => {
+  const { SYNCED } = await import('../scripts/sync-extension.js');
+  for (const [from, to] of SYNCED) {
+    assert.equal(readFileSync(new URL('../' + to, import.meta.url), 'utf8'), readFileSync(new URL('../' + from, import.meta.url), 'utf8'), `${to} is stale: run \`npm run sync:extension\``);
+  }
+});
+
+// ---- code model, live advice ----
+const MODEL = {
+  version: 1,
+  screens: [
+    { id: 'home', name: 'Home', route: '/', touchpoints: [{ name: 'Open list', does: 'GET /api/items' }, { name: 'Settings' }] },
+    { id: 'list', name: 'Item list', route: '/list', touchpoints: [{ name: 'Delete', does: 'DELETE /api/items/:id', writes: ['items'] }, { name: 'Home' }] },
+    { id: 'settings', name: 'Settings', route: '/settings', touchpoints: [{ name: 'Home' }] },
+    { id: 'billing', name: 'Billing', route: '/billing/[plan]', touchpoints: [{ name: 'Upgrade' }] },
+  ],
+  journeys: [{ id: 'look', name: 'Look at the list', steps: [{ screen: 'home', touch: 'Open list' }, { screen: 'list', touch: 'Home' }] }],
+  hazards: [{ id: 'delete-then-list', name: 'List after delete', why: 'list cache is not invalidated', steps: [{ screen: 'list', touch: 'Delete' }, { screen: 'list', touch: 'Home' }, { screen: 'home', touch: 'Open list' }] }],
+};
+
+test('code model: validate, route shapes, compare with what was observed', async () => {
+  const { validateModel, normRoute, compareExpected, mergeModels } = await import('../src/core/expected.js');
+  assert.deepEqual(validateModel(MODEL), []);
+  assert.ok(validateModel({ version: 1, screens: [], hazards: [{ id: 'x', steps: [{ screen: 'nope' }] }] }).length >= 2);
+  assert.equal(normRoute('/orders/[orderId]'), '/orders/:id');
+  assert.equal(normRoute('/orders/{id}/'), '/orders/:id');
+  assert.equal(normRoute('#/product/:pid'), '#/product/:id');
+  const cmp = compareExpected([buildGraph([crawl, manual])], MODEL);
+  assert.deepEqual(cmp.summary.screens, { total: 4, done: 2 });       // manual saw home + list
+  assert.equal(cmp.summary.screensSeen.done, 3);                      // crawler also reached settings
+  assert.equal(cmp.screens.find((s) => s.id === 'billing').seen, false);
+  assert.equal(cmp.sequences.find((q) => q.id === 'look').status, 'done');
+  assert.equal(cmp.sequences.find((q) => q.id === 'delete-then-list').status, 'untouched');
+  const merged = mergeModels([{ version: 1, screens: [MODEL.screens[0]] }, { version: 1, screens: [{ id: 'home', route: '/', touchpoints: [{ name: 'Help' }] }], hazards: MODEL.hazards }]);
+  assert.equal(merged.screens[0].touchpoints.length, 3);
+});
+
+test('live advice: statuses, sequences to try now, hazards in progress, errors', async () => {
+  const { prepare, advise } = await import('../src/core/live.js');
+  const map = buildGraph([crawl, manual]);
+  const ctx = prepare(map, MODEL);
+  // tester: Home -> Open list (now on the list, nothing clicked there yet)
+  let a = advise(ctx, trace('live', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]));
+  assert.equal(a.screen.label, map.states[a.screen.id].label);
+  assert.equal(a.screen.testedBefore, true);
+  const del = a.touchpoints.find((t) => t.label === 'Delete');
+  assert.equal(del.status, 'crawled');                        // only the crawler ever pressed it
+  assert.equal(del.does, 'DELETE /api/items/:id');            // what the code says it does
+  assert.equal(a.touchpoints.find((t) => t.label === 'Home').status, 'tested');
+  assert.equal(a.sequences[0].id, 'look');                    // journey in progress comes first
+  assert.equal(a.sequences[0].next.touch, 'Home');
+  // tester presses Delete, the request fails
+  a = advise(ctx, trace('live', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST },
+    click(LIST, 'Delete'), { t: 'request', method: 'DELETE', url: 'http://app.test/api/items/9', status: 500 }, { t: 'snapshot', snap: EMPTY }]));
+  assert.equal(a.findings[0].kind, 'http-error');
+  assert.deepEqual(a.findings[0].steps, ['Open list', 'Delete']);
+  const hz = a.sequences.find((q) => q.id === 'delete-then-list');
+  assert.equal(hz.status, 'in-progress');
+  assert.equal(hz.next.touch, 'Home');
+  assert.equal(a.session.newActions, 1);                      // Delete was never tested by a person before
+  assert.equal(a.touchpoints.find((t) => t.label === 'Home').status, 'crawled');
+  // "Open list" is tested, but never right after coming back from Settings: worth trying now
+  a = advise(ctx, trace('live', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Settings'), { t: 'snapshot', snap: SETTINGS }, click(SETTINGS, 'Home'), { t: 'snapshot', snap: HOME }]));
+  const open = a.touchpoints.find((t) => t.label === 'Open list');
+  assert.equal(open.status, 'tested');
+  assert.equal(open.seq, true);
+  assert.equal(open.warn, 'has misbehaved before');
+});
+
+test('code scan: finds routes, cuts a codebase into readable units, keeps progress', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { scan, writeSetup } = await import('../src/setup/scan.js');
+  const root = mkdtempSync(join(tmpdir(), 'tg-scan-'));
+  const put = (rel, text) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), text); };
+  put('package.json', JSON.stringify({ dependencies: { next: '15', 'react-router-dom': '6', zustand: '4' } }));
+  put('app/(shop)/orders/[id]/page.tsx', 'export default function P(){ return null }\n');
+  put('app/page.tsx', 'export default function H(){ fetch("/api/items") }\n');
+  put('src/routes.tsx', '<Route path="/settings/:tab" element={<S/>} />\nconst r = [{ path: "billing" }]\n');
+  put('server/api.js', 'app.post("/api/orders", h)\n');
+  put('node_modules/x/index.js', 'path: "/nope"\n');
+  for (let i = 0; i < 6; i++) put(`src/features/f${i}/view.tsx`, Array.from({ length: 40 }, (_, n) => `const v${n} = ${n};`).join('\n'));
+  const inv = scan(root, { maxUnitLoc: 100 });
+  assert.deepEqual(inv.frameworks, ['Next.js', 'React Router', 'Zustand']);
+  const routes = inv.routes.map((r) => r.route).sort();
+  assert.deepEqual(routes, ['/', '/orders/[id]', '/settings/:tab', 'billing']);
+  assert.deepEqual(inv.endpoints.map((e) => e.route), ['/api/orders']);
+  assert.ok(inv.units.every((u) => u.loc <= 100));
+  assert.equal(inv.units.reduce((a, u) => a + u.files.length, 0), inv.totals.files);
+  assert.ok(inv.units.length < 8, 'small sibling folders are packed together');
+  const first = writeSetup(root, inv).queue;
+  first.units[0].status = 'done';
+  writeFileSync(join(root, '.tapgraph/setup/queue.json'), JSON.stringify(first));
+  assert.equal(writeSetup(root, scan(root, { maxUnitLoc: 100 })).queue.units[0].status, 'done', 'a re-scan keeps finished units');
+});
+
+test('hub + MCP: an agent can follow a session and send the tester a hint', async () => {
+  const { mkdtempSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { PassThrough } = await import('node:stream');
+  const { startServer } = await import('../src/server/serve.js');
+  const { runMcp } = await import('../src/server/mcp.js');
+  const dir = mkdtempSync(join(tmpdir(), 'tg-hub-'));
+  const hub = await startServer({ port: 0, map: buildGraph([crawl, manual]), model: MODEL, tracesDir: dir });
+  const input = new PassThrough(); const output = new PassThrough();
+  const rl = runMcp({ server: hub.url, input, output });
+  const replies = new Map();
+  let buf = '';
+  output.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); replies.get(m.id)?.(m); } });
+  let nextId = 1;
+  const rpc = (method, params) => new Promise((resolve) => { const id = nextId++; replies.set(id, resolve); input.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
+  const call = async (name, args = {}) => JSON.parse((await rpc('tools/call', { name, arguments: args })).result.content[0].text);
+  const post = (events) => fetch(hub.url + '/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: { id: 's1', baseUrl: 'http://app.test/' }, events }) });
+  try {
+    assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'tapgraph');
+    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['live', 'wait_for_activity', 'history', 'gaps', 'hint']);
+    assert.equal((await call('live')).ready, false);
+    const waiting = call('wait_for_activity', { since: 0, timeout_seconds: 10 });
+    await post([{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]);
+    const live = await waiting;
+    assert.equal(live.screen.route, '/list');
+    assert.deepEqual(live.screen.code.map((c) => c.screen), ['list']);
+    assert.deepEqual((await call('history', { n: 5 })).map((h) => h.action), ['Open list']);
+    assert.equal((await call('gaps')).screensNeverReached[0].name, 'Billing');
+    await call('hint', { text: 'Press Delete, then go Home and reopen the list.' });
+    assert.equal((await (await fetch(hub.url + '/hints')).json())[0].text, 'Press Delete, then go Home and reopen the list.');
+    assert.equal((await fetch(hub.url + '/live', { headers: { origin: 'https://evil.example' } })).status, 403);
+  } finally { rl.close(); hub.close(); }
+  assert.ok(existsSync(join(dir, 's1.trace.json')), 'the session is saved as a trace for the team map');
 });

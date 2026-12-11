@@ -1,7 +1,7 @@
 // Isolated-world bridge between the page agent (MAIN world, no chrome.* access)
 // and the extension service worker.
 (() => {
-  const tell = (cmd) => window.postMessage({ source: 'tapgraph-bridge', cmd }, '*');
+  const tell = (cmd, extra) => window.postMessage({ source: 'tapgraph-bridge', cmd, ...extra }, '*');
 
   window.addEventListener('message', (m) => {
     if (m.source !== window || !m.data || m.data.source !== 'tapgraph-agent') return;
@@ -9,7 +9,7 @@
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'cmd') tell(msg.cmd);
+    if (msg && msg.type === 'cmd') tell(msg.cmd, { items: msg.items });
   });
 
   // A recording survives navigations: ask on every page load whether this tab is being recorded.

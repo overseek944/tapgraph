@@ -3,9 +3,13 @@
 //
 //   session            -> { id, tabId, startedAt, baseUrl, meta, active }
 //   ev:<id>:<ts>:<n>   -> one event
+//   settings           -> { server }   optional local `tapgraph serve` URL
+//   map, model         -> team map (graph.json) and code model (expected-model.json) for the side panel
 
 const get = (k) => chrome.storage.local.get(k);
 const pad = (n, w) => String(n).padStart(w, '0');
+
+chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
 async function startRecording(tabId, meta = {}) {
   const tab = await chrome.tabs.get(tabId);
@@ -33,7 +37,22 @@ async function exportTrace() {
   return { version: 1, id: session.id, source: 'manual', startedAt: session.startedAt, baseUrl: session.baseUrl, meta: session.meta, events };
 }
 
-async function clearAll() { await chrome.storage.local.clear(); }
+/** Remove recorded sessions; keep the loaded map, model and settings. */
+async function clearAll() {
+  const all = await chrome.storage.local.get(null);
+  await chrome.storage.local.remove(Object.keys(all).filter((k) => k === 'session' || k.startsWith('ev:')));
+}
+
+/** Mirror the session to a local `tapgraph serve`, so an AI agent can follow along and the trace is saved for the team. */
+async function forward(session, ev) {
+  const { settings } = await get('settings');
+  if (!settings || !settings.server) return;
+  const { id, startedAt, baseUrl, meta } = session;
+  fetch(settings.server.replace(/\/$/, '') + '/events', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session: { id, startedAt, baseUrl, meta }, events: [ev] }),
+  }).catch(() => {});
+}
 
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   (async () => {
@@ -41,6 +60,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'event') {
       if (session && session.active && sender.tab && sender.tab.id === session.tabId) {
         await chrome.storage.local.set({ [`ev:${session.id}:${pad(msg.ev.ts, 14)}:${pad(msg.ev.n || 0, 7)}`]: msg.ev });
+        forward(session, msg.ev);
       }
       return respond(true);
     }
@@ -49,14 +69,14 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'stop') return respond(await stopRecording());
     if (msg.type === 'export') return respond(await exportTrace());
     if (msg.type === 'clear') return respond(await clearAll());
-    if (msg.type === 'status') {
-      const keys = session ? Object.keys(await chrome.storage.local.get(null)).filter((k) => k.startsWith(`ev:${session.id}:`)) : [];
-      return respond({ session, events: keys.length });
+    if (msg.type === 'highlight') {
+      if (session) await chrome.tabs.sendMessage(session.tabId, { type: 'cmd', cmd: 'highlight', items: msg.items }).catch(() => {});
+      return respond(true);
     }
     respond(null);
   })();
   return true; // async response
 });
 
-// Exposed for automated tests (test/extension.e2e.test.js drives the worker directly).
+// Exposed for automated tests (test/e2e.test.js drives the worker directly).
 Object.assign(self, { startRecording, stopRecording, exportTrace, clearAll });

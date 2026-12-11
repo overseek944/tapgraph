@@ -1,0 +1,182 @@
+// @ts-check
+/**
+ * Traces -> graph.
+ *
+ * A trace is the raw, append-only record of one session (crawl, manual QA,
+ * or a Playwright test). Traces are the source of truth; the graph is derived
+ * and can always be rebuilt with different fingerprint rules.
+ *
+ * Stitching rule: an action's "after" state is the LAST snapshot seen before
+ * the next action, i.e. the state the UI settled into. If no snapshot arrives,
+ * the action was a self-loop.
+ */
+import { DEFAULT_CONFIG, stateOf, requestSig, hash } from './fingerprint.js';
+
+/** @param {any[]} traces @param {any} [config] */
+export function buildGraph(traces, config = {}) {
+  const cfg = { ...DEFAULT_CONFIG, ...config };
+  const g = {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    baseUrl: traces.find((t) => t.baseUrl)?.baseUrl || '',
+    config: cfg,
+    entries: /** @type {string[]} */ ([]),
+    states: /** @type {Record<string, any>} */ ({}),
+    transitions: /** @type {Record<string, any>} */ ({}),
+    walks: /** @type {any[]} */ ([]),
+    /**
+     * The same walks at full granularity (screen + visible context). Charters are planned here,
+     * because "click Cart (2)" is only possible where the header really shows a non-empty cart.
+     */
+    fine: { entries: /** @type {string[]} */ ([]), screenOf: /** @type {Record<string,string>} */ ({}), edges: /** @type {Record<string, any>} */ ({}) },
+    traces: traces.map((t) => ({ id: t.id, source: t.source, startedAt: t.startedAt, meta: t.meta || {} })),
+  };
+
+  const addState = (snap, source) => {
+    const st = stateOf(snap, cfg);
+    let s = g.states[st.id];
+    if (!s) {
+      s = g.states[st.id] = {
+        id: st.id, route: st.route, label: st.label, dialog: st.dialog, url: snap.url, keys: st.keys,
+        actions: [], contexts: {}, visits: 0, sources: {},
+      };
+    }
+    for (const { elIndex, count, ...a } of st.actions) if (!s.actions.some((x) => x.key === a.key)) s.actions.push(a);
+    const c = s.contexts[st.context.id] || (s.contexts[st.context.id] = { keys: st.context.keys, visits: 0 });
+    c.visits++;
+    g.fine.screenOf[st.fullId] = st.id;
+    s.visits++;
+    s.sources[source] = (s.sources[source] || 0) + 1;
+    return st;
+  };
+
+  const outcomes = new Map();
+  for (const trace of traces) {
+    const source = trace.source || 'manual';
+    let cur = /** @type {string|null} */ (null);
+    let curFull = '';
+    let pend = /** @type {any} */ (null);
+    let walk = /** @type {any} */ (null);
+    const startWalk = (entry, full) => {
+      walk = { trace: trace.id, source, entry, steps: [] };
+      if (!g.entries.includes(entry)) g.entries.push(entry);
+      if (full && !g.fine.entries.includes(full)) g.fine.entries.push(full);
+    };
+    const endWalk = () => { if (walk) g.walks.push(walk); walk = null; };
+
+    const finalize = () => {
+      if (!pend) return;
+      const p = pend; pend = null;
+      const to = p.after || p.from;
+      const toFull = p.afterFull || p.fromFull;
+      cur = to; curFull = toFull;
+      if (p.type === 'input' && to === p.from) return; // typing that changes nothing is not a transition
+      const id = 't_' + hash([p.from, p.key, to].join('|'));
+      let t = g.transitions[id];
+      if (!t) {
+        t = g.transitions[id] = {
+          id, from: p.from, to, type: p.type, key: p.key, label: p.label, role: p.role, selector: p.selector,
+          count: 0, sources: {}, requests: {}, httpErrors: {}, errors: [], dialogs: [],
+        };
+      }
+      if (p.region === 'chrome') t.global = true; // site-wide navigation (header, nav, footer)
+      t.count++;
+      t.sources[source] = (t.sources[source] || 0) + 1;
+      if (p.type === 'click' || p.type === 'change') {
+        // Same screen, same visible context, same action: remember every place it led to.
+        const vk = p.fromFull + '|' + p.key;
+        const v = outcomes.get(vk) || outcomes.set(vk, { state: p.from, key: p.key, label: p.label, context: p.ctx, targets: new Map() }).get(vk);
+        v.targets.set(to, id);
+      }
+      for (const r of p.requests) t.requests[r] = (t.requests[r] || 0) + 1;
+      for (const r of p.httpErrors) t.httpErrors[r] = (t.httpErrors[r] || 0) + 1;
+      for (const e of p.errors) if (!t.errors.includes(e)) t.errors.push(e);
+      for (const d of p.dialogs) if (!t.dialogs.includes(d)) t.dialogs.push(d);
+      if (!walk) startWalk(p.from, p.fromFull);
+      walk.steps.push(id);
+      const fk = [p.fromFull, id, toFull].join('|');
+      const fe = g.fine.edges[fk] || (g.fine.edges[fk] = { from: p.fromFull, to: toFull, t: id, label: p.label, count: 0 });
+      fe.count++;
+      // Shortest recorded way to get here from the start of a session: a ready-made repro recipe.
+      const here = { walk: g.walks.length, steps: walk.steps.length };
+      if (!t.repro || here.steps < t.repro.steps) t.repro = here;
+      if ((p.errors.length || p.httpErrors.length) && (!t.errorRepro || here.steps < t.errorRepro.steps)) t.errorRepro = here;
+    };
+
+    for (const ev of trace.events || []) {
+      if (ev.t === 'snapshot') {
+        const st = addState(ev.snap, source);
+        if (pend) { pend.after = st.id; pend.afterFull = st.fullId; } else { cur = st.id; curFull = st.fullId; }
+      } else if (ev.t === 'action') {
+        const st = ev.before ? addState(ev.before, source) : null;
+        // What the actor saw when acting is the freshest truth about where the last action led
+        // (scripted tests click faster than the page agent's settle timer).
+        if (pend && st) { pend.after = st.id; pend.afterFull = st.fullId; }
+        finalize();
+        const from = st ? st.id : cur;
+        if (!from) continue;
+        const fromFull = st ? st.fullId : curFull;
+        if (!walk) startWalk(from, fromFull);
+        const elementAction = ev.type === 'click' || ev.type === 'change' || ev.type === 'input';
+        const base = elementAction && st ? st.keyOf(ev.elIndex, ev.el) : `nav|${ev.type}`;
+        const key = ev.type === 'click' || !elementAction ? base : `${ev.type}:${base}`;
+        const known = st && st.actions.find((a) => a.key === base);
+        const verb = { click: '', change: 'Change ', input: 'Type in ' }[ev.type] ?? '';
+        pend = {
+          from, fromFull, ctx: st ? st.context.keys : [], key, type: ev.type, region: ev.el?.region, role: ev.el?.role || 'nav', selector: ev.el?.selector || '',
+          label: ev.label || verb + (known?.label || ev.el?.name || ev.el?.role || ev.type),
+          requests: [], httpErrors: [], errors: [], dialogs: [],
+        };
+      } else if (ev.t === 'request' && pend) {
+        const sig = requestSig(ev.method, ev.url, trace.baseUrl || g.baseUrl);
+        pend.requests.push(sig);
+        if (ev.status === 0 || ev.status >= 400) pend.httpErrors.push(`${sig} → ${ev.status || 'failed'}`);
+      } else if (ev.t === 'error' && pend) {
+        pend.errors.push(ev.message);
+      } else if (ev.t === 'dialog' && pend) {
+        pend.dialogs.push(ev.message);
+      } else if (ev.t === 'reset') {
+        finalize(); endWalk(); cur = null;
+      }
+    }
+    finalize();
+    if (!walk && cur) startWalk(cur, curFull);
+    endWalk();
+  }
+
+  // Actions offered by most states are global navigation (header links etc).
+  const states = Object.values(g.states);
+  const freq = new Map();
+  for (const s of states) for (const a of s.actions) freq.set(a.key, (freq.get(a.key) || 0) + 1);
+  const globalKeys = new Set([...freq].filter(([, n]) => states.length >= 4 && n / states.length >= 0.6).map(([k]) => k));
+  for (const t of Object.values(g.transitions)) if (globalKeys.has(t.key)) t.global = true;
+
+  g.variations = [...outcomes.values()].filter((v) => v.targets.size > 1)
+    .map((v) => ({ state: v.state, key: v.key, label: v.label, context: v.context, targets: [...v.targets.keys()], transitions: [...v.targets.values()] }));
+
+  disambiguateLabels(states, globalKeys);
+  return g;
+}
+
+/** States sharing a label get a suffix naming what is unique about them. */
+function disambiguateLabels(states, globalKeys) {
+  const byLabel = new Map();
+  for (const s of states) byLabel.set(s.label, [...(byLabel.get(s.label) || []), s]);
+  for (const group of byLabel.values()) {
+    if (group.length < 2) continue;
+    const routes = new Set(group.map((s) => s.route));
+    if (routes.size === group.length) {
+      const home = [...group].sort((a, b) => b.visits - a.visits)[0]; // the usual place keeps the plain name
+      group.forEach((s) => { if (s !== home) s.label += ` (at ${s.route})`; });
+      continue;
+    }
+    group.forEach((s, i) => {
+      const others = group.filter((o) => o !== s);
+      const rank = (a) => (a.region === 'main' ? 0 : 2) + (a.role === 'textbox' ? 1 : 0);
+      const unique = [...s.actions].sort((a, b) => rank(a) - rank(b))
+        .find((a) => a.region === 'main' && !globalKeys.has(a.key) && others.every((o) => !o.actions.some((b) => b.key === a.key)));
+      const lost = !unique && s.keys.find((k) => others.every((o) => !o.keys.includes(k)));
+      s.label += unique ? ` [${unique.label.slice(0, 28)}]` : lost ? ` [${lost.split('|').slice(1).join(' ').slice(0, 28)}]` : ` #${i + 1}`;
+    });
+  }
+}

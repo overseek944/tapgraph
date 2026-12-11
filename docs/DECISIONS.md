@@ -37,3 +37,21 @@ Lower barrier for contributors and agents; the extension and page agent must be 
 
 ### 2026-12-11 — Name
 Working name `TapGraph` (tap = touch point). Not checked against npm or trademarks.
+
+### 2026-12-11 — The codebase is now an input (second brief)
+The owner wants the agent to know every screen in advance from the code, and accepts a setup of hours. The first brief said "not from the code". Resolution: code supplies the *inventory and the risk ranking* (the code model); the running UI supplies *everything that counts as tested*. The two are never mixed in a coverage number. Without the code there is no denominator and no way to choose among ~1,000 sequences on even a tiny app.
+
+### 2026-12-11 — Hazards are the bridge between code and manual testing
+Sequence coverage alone gives a tester 928 untested pairs on the demo. Reading the code for "who writes this state, who reads it later" gives four sequences worth walking, each with a reason and something to watch. That is the unit the co-pilot talks in.
+
+### 2026-12-11 — The long setup is a queue, not one giant prompt
+No agent session reads 5–10 lakh lines at once. `code-scan` cuts the code into units and keeps a status per unit; the agent writes one small part file per unit; a deterministic merge builds the model. Stop, resume and parallelise freely. Journeys and hazards are derived afterwards from the merged model.
+
+### 2026-12-11 — The agent advises; the tester drives
+The agent gets a structured view (touch points, requests, errors) through MCP and can only send short hints. It does not click and never sees typed values, so credentials stay with the tester. An agent acting in the tester's browser was left out for now: on a live URL a wrong click is expensive, and the advisory loop already delivers the main value.
+
+### 2026-12-11 — Core runs in the browser unchanged
+Live advice needs the same state ids in the side panel as in `graph.json`. The core dropped `node:crypto` for a small pure-JS hash and is copied into the extension. This changed all state ids once; graphs are derived, so nothing was lost.
+
+### 2026-12-11 — Hand-rolled MCP server
+The MCP surface needed is three methods. Writing it directly keeps the project dependency-free and readable. Revisit if resources/prompts or HTTP transport are needed.

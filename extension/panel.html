@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TapGraph Co-pilot</title>
+<style>
+:root{--bg:#f4f5f8;--panel:#fff;--ink:#1c2230;--muted:#667085;--line:#d9dde6;--accent:#3550c8;--good:#1f8a5b;--warn:#b7791f;--crit:#c8372d}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13161d;--panel:#1b2029;--ink:#e6e9f0;--muted:#98a2b5;--line:#2e3542;--accent:#8ea2ff;--good:#4cc38a;--warn:#e0a84a;--crit:#f0766c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input[type=text]{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+details.setup{font-size:12px}details.setup summary{cursor:pointer;color:var(--muted)}
+details.setup label{display:block;margin-top:6px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
+.dot.on{background:var(--crit);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.dot.on{animation:none}}
+main{padding:10px 12px 28px;display:flex;flex-direction:column;gap:10px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+section.alert{border-left:4px solid var(--crit)}section.agent{border-left:4px solid var(--accent)}section.seq{border-left:4px solid var(--warn)}
+h2{margin:0 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+h3{margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+p{margin:4px 0}
+.muted{color:var(--muted)}
+.pill{display:inline-block;font:500 10.5px ui-monospace,Menlo,Consolas,monospace;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-right:4px;white-space:nowrap}
+.pill.new{color:var(--crit)}.pill.seq{color:var(--warn)}.pill.ok{color:var(--good)}.pill.idle{color:var(--muted)}.pill.hz{color:var(--crit)}.pill.jr{color:var(--accent)}
+ul{list-style:none;margin:6px 0 0;padding:0}
+li{padding:6px 0;border-top:1px solid var(--line)}
+li:first-child{border-top:0}
+li .does{display:block;color:var(--muted);font-size:12px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.stats b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.stats span{font-size:11px;color:var(--muted)}
+.bar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--warn)}
+ol{margin:6px 0 0;padding-left:20px}
+.empty{color:var(--muted);text-align:center;padding:24px 8px}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <span class="dot" id="dot"></span><strong class="grow" id="status">Not recording</strong>
+    <button id="start" class="primary" type="button">Start</button>
+    <button id="stop" type="button">Stop</button>
+  </div>
+  <details class="setup" id="setup">
+    <summary>Session, map and export</summary>
+    <label for="tester">Tester</label><input type="text" id="tester" placeholder="your name">
+    <label for="build">Build or ticket</label><input type="text" id="build" placeholder="e.g. 2.14.0-rc1">
+    <label for="server">Local TapGraph server (optional, lets an AI agent follow along)</label><input type="text" id="server" placeholder="http://127.0.0.1:7717">
+    <div class="row" style="margin-top:8px">
+      <button id="connect" type="button">Connect</button>
+      <button id="load-map" type="button">Load map…</button>
+      <button id="load-model" type="button">Load code model…</button>
+    </div>
+    <div class="row" style="margin-top:6px"><button id="export" type="button">Export trace</button><button id="clear" type="button">Clear session</button></div>
+    <p class="muted" id="loaded"></p>
+    <input type="file" id="file-map" accept=".json" hidden><input type="file" id="file-model" accept=".json" hidden>
+  </details>
+</header>
+<main id="main"><div class="empty">Open the app you are testing in this tab and press Start.</div></main>
+<script type="module" src="panel.js"></script>
+</body>
+</html>
