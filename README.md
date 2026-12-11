@@ -19,7 +19,7 @@ What the tester sees while testing:
 - "**Something went wrong**": the JS error or failed request the moment it happens, with the steps and a copy-ready bug report;
 - next to each touch point, **what else it may change** ("May also change: Cart, Checkout"), and a *check the effect* reminder until they have looked;
 - **their own path**, step by step: copy exact steps at any point for a ticket, add a note, or **return to any earlier point** (the tool presses their recorded steps again and hands over only for typing);
-- **scenarios covered: n/N** for the whole app, a finite list that can reach 100%: every touch point, every cause → effect check, every journey, every risky sequence.
+- **scenarios covered: n/N** for the whole app, a finite list that can reach 100%: every touch point, every cause → effect check, every screen variant, every journey, every risky sequence, counted once per role that can reach it.
 
 TapGraph does not test for anyone and does not decide what is a bug. It makes sure a human tester can cover everything and never loses their place.
 
@@ -29,7 +29,7 @@ Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
 ```bash
 npm install
-npm test          # 23 tests, including a real-browser run of the side panel on the demo shop
+npm test          # 28 tests, including a real-browser run of the side panel on the demo shop
 npm run demo      # crawls the demo shop, records a happy-path test, builds map + charters + report
 ```
 
@@ -52,7 +52,8 @@ npx tapgraph code-scan .                       # inventory + resumable work queu
 #   ... agent follows agent/SETUP.md ...       → expected-model.json
 
 # per build: the map
-npx tapgraph crawl https://staging.example.com --max-actions 600 -o traces/crawl.json
+npx tapgraph login https://staging.example.com -o state.json          # sign in by hand once
+npx tapgraph crawl https://staging.example.com --storage-state state.json --max-actions 600 -o traces/crawl.json
 npx tapgraph build traces/*.json -o graph.json
 
 # every session: the co-pilot
@@ -63,7 +64,7 @@ npx tapgraph serve --map graph.json --model expected-model.json --traces traces
 # reports
 npx tapgraph gaps graph.json --model expected-model.json     # code vs covered
 npx tapgraph suggest graph.json -o charters.md               # walks for manual QA
-npx tapgraph view graph.json -o report.html                  # interactive map (--offline to inline libs)
+npx tapgraph view graph.json --model expected-model.json -o report.html   # map + Scenarios tab (--offline to inline libs)
 npx tapgraph diff last-release/graph.json graph.json         # flow changes between builds
 ```
 
@@ -95,7 +96,9 @@ The recorder stores element roles and names, URLs, and request method + path. It
 
 ## Status
 
-v0.2, working prototype. Everything above runs and is tested, **on the bundled demo app only**. Not yet done: a run of the code-setup playbook on a large real codebase, a run of the agent link with Claude Code itself (it is tested with a scripted MCP client), crawler login, and shortening reproduction recipes. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+v0.4, working prototype. Everything above runs and is covered by 28 tests on the bundled demo app. The code scanner has been run on a real 3.4-lakh-line product and the crawler on a real admin UI, and both were reworked from what broke ([docs/trials/](docs/trials/2026-12-11-real-world-checks.md)).
+
+Still never done, and the next thing to do: an AI agent reading a large real codebase with the setup playbook, and a human tester using the side panel on a real product with Claude Code following along (the agent link is tested with a scripted MCP client only). Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Repository guide
 

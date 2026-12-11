@@ -15,6 +15,7 @@ let showMarks = true;
 let lastAdvice = null;
 let tl = { steps: [], startUrl: '' };
 let showAllSteps = false;
+let saved = null; // a path opened from a trace file: { name, tl }
 /** @type {null | {total:number, at:number, wait?:string, stopped?:string, go?:() => void, cancel?:boolean}} */
 let replay = null;
 
@@ -23,7 +24,8 @@ async function loadStore() {
   store.settings = store.settings || {};
   ctx = prepare(store.map || null, store.model || null);
   $('server').value = store.settings.server || '';
-  if (store.prefs) { $('tester').value = store.prefs.tester || ''; $('build').value = store.prefs.build || ''; }
+  if (store.prefs) { $('tester').value = store.prefs.tester || ''; $('build').value = store.prefs.build || ''; $('role').value = store.prefs.role || ''; }
+  $('roles').innerHTML = [...new Set((store.model?.screens || []).flatMap((s) => s.roles || []))].map((r) => `<option value="${esc(r)}">`).join('');
   const m = store.map ? `${Object.keys(store.map.states).length} screens in the team map` : 'no team map loaded';
   const c = store.model ? `${store.model.screens.length} screens, ${(store.model.hazards || []).length} risky sequences in the code model` : 'no code model loaded';
   $('loaded').textContent = `${m} · ${c}`;
@@ -53,7 +55,7 @@ function render(a, session) {
 
   const badge = !store.map ? '' : a.screen.known ? (a.screen.testedBefore ? '<span class="pill ok">tested before</span>' : '<span class="pill new">no tester has been here</span>') : '<span class="pill new">new to the map</span>';
   const inModel = a.screen.modelLoaded && !a.screen.inModel.length ? '<span class="pill seq">not in the code model</span>' : '';
-  H.push(`<section><h2>You are on</h2><h3>${esc(a.screen.label)}</h3><p>${badge}${inModel}<span class="muted">${esc(a.screen.route)}</span></p>${a.lastAction ? `<p class="muted">Last: ${esc(a.lastAction.label)} → ${esc(a.lastAction.to)}${a.lastAction.requests.length ? ' · ' + esc(a.lastAction.requests.join(', ')) : ''}</p>` : ''}</section>`);
+  H.push(`<section><h2>You are on</h2><h3>${esc(a.screen.label)}</h3><p>${badge}${inModel}<span class="muted">${esc(a.screen.route)}</span></p>${a.screen.variants.length ? `<p class="muted" style="margin-top:8px">Which situation is this? Tick it once you have looked at it.</p><p>${a.screen.variants.map((v) => `<button type="button" class="chip${v.seen ? ' on' : ''}" data-variant="${esc(v.variant)}" data-screen="${esc(v.screen)}"${v.seen ? ' disabled' : ''}>${v.seen ? '✓ ' : ''}${esc(v.variant)}</button>`).join('')}</p>` : ''}${a.screen.blocker ? `<p><span class="pill seq">covered</span>Something is on top of most of this page (${esc(a.screen.blocker)}). Touch points under it are not listed.</p>` : ''}${a.lastAction ? `<p class="muted">Last: ${esc(a.lastAction.label)} → ${esc(a.lastAction.to)}${a.lastAction.requests.length ? ' · ' + esc(a.lastAction.requests.join(', ')) : ''}</p>` : ''}</section>`);
 
   const active = a.sequences.filter((q) => q.status === 'in-progress');
   const startable = a.sequences.filter((q) => q.status === 'open' && q.next && q.next.here).slice(0, 4);
@@ -73,6 +75,11 @@ function render(a, session) {
     <ul class="path">${shown.map(({ s, i }) => (s.note ? `<li class="note">📌 ${esc(s.label)}</li>` : `<li><div class="row"><span class="grow">${s.n}. ${esc(stepText(s))} <span class="muted">→ ${esc(s.to?.label || '')}</span>${s.failed.length ? ' <span class="pill hz">request failed</span>' : ''}${s.errors.length ? ' <span class="pill hz">error</span>' : ''}</span><button data-copy-to="${i}" type="button" title="Copy the steps up to here">Copy</button><button data-return="${i}" type="button" title="Start over and press these steps again, up to here">Return here</button></div></li>`)).join('') || '<li class="muted">Nothing yet. Every action you take is noted here.</li>'}</ul>
     <div class="row" style="margin-top:8px"><input type="text" id="note" class="grow" placeholder="Note this moment, e.g. total looks wrong"><button id="add-note" type="button">Add note</button></div></section>`);
 
+  if (saved) {
+    H.push(`<section><div class="row"><h2 class="grow">Saved path · ${esc(saved.name)}</h2><button id="close-saved" type="button">Close</button></div><p class="muted">Someone's recorded steps. Return here presses them in this tab, from ${esc(saved.tl.startUrl)}.</p>
+      <ul class="path">${saved.tl.steps.map((s, i) => (s.note ? `<li class="note">📌 ${esc(s.label)}</li>` : `<li><div class="row"><span class="grow">${s.n}. ${esc(stepText(s))} <span class="muted">→ ${esc(s.to?.label || '')}</span>${s.failed.length ? ' <span class="pill hz">request failed</span>' : ''}${s.errors.length ? ' <span class="pill hz">error</span>' : ''}</span><button data-return-saved="${i}" type="button">Return here</button></div></li>`)).join('')}</ul></section>`);
+  }
+
   H.push(`<section><h2>This session</h2><div class="stats"><div><b>${a.session.actions}</b><span>actions</span></div><div><b>${a.session.newActions}</b><span>new to the team</span></div><div><b>${a.session.newPairs}</b><span>new sequences</span></div></div></section>`);
 
   if (store.model) {
@@ -80,7 +87,7 @@ function render(a, session) {
     const cmp = compareExpected([...(store.map ? [store.map] : []), ...g], store.model);
     const open = cmp.sequences.filter((q) => q.status !== 'done');
     const never = cmp.screens.filter((s) => !s.seen);
-    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
+    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
   }
   $('main').innerHTML = H.join('');
   mark();
@@ -120,7 +127,7 @@ async function pollHints() {
 // ---- controls ----
 $('start').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  const prefs = { tester: $('tester').value, build: $('build').value };
+  const prefs = { tester: $('tester').value, build: $('build').value, role: $('role').value.trim() };
   await chrome.storage.local.set({ prefs });
   await send({ type: 'start', tabId: tab.id, meta: prefs });
   refreshSoon();
@@ -143,6 +150,12 @@ const pick = (inputId, key) => {
   });
 };
 pick('file-map', 'map'); pick('file-model', 'model');
+$('open-path').addEventListener('click', () => $('file-path').click());
+$('file-path').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try { saved = { name: file.name.replace(/\.trace\.json$|\.json$/, ''), tl: timeline(ctx, JSON.parse(await file.text())) }; render(lastAdvice, store.session); } catch { $('loaded').textContent = `${file.name} is not a TapGraph trace`; }
+});
 $('load-map').addEventListener('click', () => $('file-map').click());
 $('load-model').addEventListener('click', () => $('file-model').click());
 $('connect').addEventListener('click', async () => {
@@ -172,7 +185,10 @@ $('main').addEventListener('click', (e) => {
   const say = (btn, text) => navigator.clipboard.writeText(text).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = 'Copy failed'; });
   if (e.target.id === 'copy-all') say(e.target, stepsText(tl));
   if (e.target.dataset.copyTo) say(e.target, stepsText(tl, Number(e.target.dataset.copyTo)));
-  if (e.target.dataset.return) returnTo(Number(e.target.dataset.return));
+  if (e.target.dataset.return) returnTo(Number(e.target.dataset.return), tl);
+  if (e.target.dataset.returnSaved) returnTo(Number(e.target.dataset.returnSaved), saved.tl);
+  if (e.target.id === 'close-saved') { saved = null; render(lastAdvice, store.session); }
+  if (e.target.dataset.variant) send({ type: 'variant', screen: e.target.dataset.screen, variant: e.target.dataset.variant }).then(refreshSoon);
   if (e.target.id === 'add-note') { const v = $('note').value.trim(); if (v) send({ type: 'mark', label: v }).then(refreshSoon); }
   if (e.target.id === 'replay-go' && replay && replay.go) replay.go();
   if (e.target.id === 'replay-stop' && replay) { replay.cancel = true; if (replay.go) replay.go(); replay = null; render(lastAdvice, store.session); }
@@ -183,10 +199,10 @@ let snapshotWaiters = [];
 const nextSnapshot = (ms) => new Promise((resolve) => { const done = () => { clearTimeout(t); snapshotWaiters = snapshotWaiters.filter((w) => w !== done); resolve(); }; const t = setTimeout(done, ms); snapshotWaiters.push(done); });
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function returnTo(index) {
+async function returnTo(index, from) {
   if (replay) return;
-  const plan = tl.steps.slice(0, index + 1).filter((s) => !s.note);
-  const startUrl = tl.startUrl;
+  const plan = from.steps.slice(0, index + 1).filter((s) => !s.note);
+  const startUrl = from.startUrl;
   const run = replay = { total: plan.length, at: 0 };
   const show = () => render(lastAdvice, store.session);
   show();

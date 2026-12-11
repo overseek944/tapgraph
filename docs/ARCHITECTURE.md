@@ -23,6 +23,7 @@
 One dependency-free script that runs inside the page under test.
 
 - `snapshot()` lists what a human can touch right now: every visible interactive element (native controls, ARIA roles, `onclick`, and the outermost element with a pointer cursor) with role, accessible name, structural path, a replay selector, flags (disabled/checked/expanded/current), and whether it sits in site chrome (`header`, `nav`, `footer`, toolbars) or the page body. If a modal dialog is open, only the dialog's elements count. Field values are never read.
+- Each element is checked for something lying on top of it (`covered`), and a page mostly covered by one element reports a `blocker`. Covered controls are not touch points.
 - `settle()` resolves when the DOM and fetch/XHR have been quiet for a moment.
 - `start()` records human actions at capture phase (before the app's handlers run), so the `before` snapshot is the state the human acted on.
 
@@ -96,7 +97,9 @@ One static HTML file with the data embedded. Graph via Cytoscape + dagre (CDN by
 
 Format and matching rules: `docs/EXPECTED-MODEL.md`.
 
-- `tapgraph code-scan` is deterministic and knows nothing about the app: it counts, lists route-looking lines, and cuts the codebase into units of about 4,000 lines (big directories split by subdirectory, small sibling directories packed together), with a resumable queue under `.tapgraph/setup/`.
+- `tapgraph code-scan` is deterministic and knows nothing about the app: it counts, lists route-looking lines, sets tests and data files aside, and cuts the codebase into units of at most about 4,000 lines (big directories split, small neighbours merged), typed `screens` / `ui` / `logic` / `server` and ordered in that order. Unit ids are stable and each unit carries a content hash, so a re-scan re-queues exactly what changed. Every route gets one agreed screen id. The queue lives under `.tapgraph/setup/`.
+- The cross-cutting pass is planned by `tapgraph setup next` once all units are read: one item for journeys, one per piece of shared state (its writers and readers).
+- Shared `components` are spread onto the screens that use them at merge. Scenarios are counted plainly and per role; screen variants are ticked by testers (`variant` events in the trace).
 - An agent follows `agent/SETUP.md`: orientation notes, then one part file per unit (screens and touch points), a deterministic merge, then a cross-cutting pass that derives journeys and hazards from who writes and who reads each piece of state.
 - `compareExpected(graphs, model)` reports screens/touch points/journeys/hazards as seen and tested or not, plus runtime screens the model does not know.
 
@@ -120,6 +123,6 @@ State ids must be identical in Node and in the browser, so `src/core` uses its o
 - Touch-point matching between model and runtime is by name; renamed or icon-only controls need `pattern` or will show as unmatched.
 - State abstraction is heuristic. Real apps will need config (`docs/CONFIG.md`) and better defaults.
 - Recipes for findings are recorded walks, not minimal ones. They can be 40 steps. Minimisation is the next roadmap item.
-- Server-side state is not reset between crawler sessions.
+- Server-side state is reset between crawler sessions only if the app offers a reset URL (`resetUrl`).
 - Typed URLs and reloads during a manual session are attributed to the previous action.
 - iframes, shadow DOM, canvas apps, drag and drop, hover menus and keyboard shortcuts are not captured yet.

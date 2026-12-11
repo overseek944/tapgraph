@@ -32,24 +32,35 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 - [x] "May also change" next to each touch point
 - [x] Journal: copy steps to any point, notes, Return here (replay with pauses for typing)
 
+## Done (v0.4, 2026-12-11): hardening
+
+- [x] Scanner and crawler checked against real third-party software and reworked (`docs/trials/`)
+- [x] Scenarios per role; screen variants ticked by the tester
+- [x] Crawler login and session setup (`login`, `--storage-state`, `--setup`, `--reset-url`, `--role`)
+- [x] Saved paths: open a teammate's trace and Return here
+- [x] Stable unit ids and content hashes: re-scan re-queues only what changed
+- [x] Cross-cutting pass cut into one item per piece of shared state; agreed screen ids; shared components
+- [x] Covered controls and page blockers; icon-only names; snapshot de-duplication
+- [x] Scenarios tab in the HTML report; CI workflow; 28 tests
+
 ## Next
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
 
 1. [ ] **Minimise repro recipes** (`tasks/01-minimise-recipes.md`). Findings carry the shortest *recorded* path, often 25–45 steps. Replay with steps removed (delta debugging) until the finding still reproduces: the demo's `price` error should come out at about 7 steps. Highest value per effort; it turns a crawl finding into a bug report.
 2. [ ] *(superseded by item 0)* **Try it on a real app and fix what breaks** (`tasks/02-real-app-trial.md`). Everything so far is validated on a 9-screen demo. Expect to adjust state abstraction defaults, login handling, and crawl budget. Write down every tuning step.
-3. [ ] **Auth and setup hooks** (`tasks/03-session-setup.md`). Start crawls logged in (Playwright `storageState`), run a reset hook between sessions (URL or script) so server state does not leak, per-role crawls.
+3. [x] **Auth and setup hooks** (`tasks/03-session-setup.md`). Done in v0.4, except per-role identity in the fine graph. Start crawls logged in (Playwright `storageState`), run a reset hook between sessions (URL or script) so server state does not leak, per-role crawls.
 4. [ ] **Manual-session quality**: detect typed URLs and reloads as their own actions; pause/resume; show the tester live "new ground covered" feedback in the extension popup; label a trace with a ticket.
 5. [ ] **Charter runner mode in the extension**: load `charters.json`, show the next step as an overlay, tick steps as the tester performs them, flag "did not land where expected" in one click.
 6. [ ] **Diff in the viewer**: load a baseline graph, colour new/changed/removed screens and actions, and rank charters toward what changed in this build.
-7. [ ] **CI**: `tapgraph crawl` + `build` + `diff` against the main-branch graph on every PR; fail on new JS-error or failed-request findings; publish the HTML map as an artifact.
+7. [~] **CI**: this repo's own tests run in GitHub Actions (v0.4). Still open for adopters: `tapgraph crawl` + `build` + `diff` against the main-branch graph on every PR; fail on new JS-error or failed-request findings; publish the HTML map as an artifact.
 
-7a. [ ] **Scenarios per role and per data variant**: repeat each scenario for each role in the model and each listed variant (empty / error / permission-limited), ticked per role from the session's login. Today each scenario counts once.
+7a. [x] **Scenarios per role and per data variant.** Done in v0.4 (variants are ticked by hand).
 7b. [ ] **Three-step chains for shared state**: writer → writer → reader for state with more than one writer.
-7c. [ ] **Saved points across sessions**: name a point in the journal and return to it tomorrow or on a teammate's machine (replay from an exported trace).
+7c. [x] **Saved points across sessions.** Done in v0.4 as "Open a saved path".
 8. [ ] **Agent turns**: let the agent (or the built-in explorer) take the next N untested actions in the tester's own tab, visibly, pausable, stopping whenever a login or a judgement is needed. Deny list and tester confirmation required.
-9. [ ] **Code model in the HTML report** and hazards as first-class charters.
-10. [ ] **Model refresh from a git diff**: re-read only the units a PR touched; show testers "changed in this build" first.
+9. [x] **Code model in the HTML report.** Done in v0.4 (`tapgraph view --model`).
+10. [~] **Model refresh after code changes.** Re-queueing only changed units is done. Still open: show testers "changed in this build" first.
 11. [ ] **Session list in the side panel** (today only the current session is shown; older ones stay in storage until cleared).
 
 ## Later

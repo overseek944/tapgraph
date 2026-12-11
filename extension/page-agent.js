@@ -84,7 +84,14 @@
     const text = clean(el.innerText || el.textContent);
     if (text) return text;
     const img = el.querySelector('img[alt]');
-    return clean(el.getAttribute('title') || (img && img.alt) || '');
+    const named = clean(el.getAttribute('title') || (img && img.alt) || '');
+    if (named) return named;
+    // Icon-only controls: name them by their icon or their wiring, so they are not all just "button".
+    const icon = el.querySelector('i[class],svg[class],span[class*="icon"]') || el;
+    const m = String(icon.getAttribute('class') || '').match(/(?:^|\s)(?:fa[a-z]?|bi|mdi|icon|glyphicon|ti|ri|lucide)-([a-z][a-z0-9-]*)/);
+    if (m && !/^(fw|lg|sm|xs|\dx|spin|solid|regular)$/.test(m[1])) return clean(m[1].replace(/-/g, ' ') + ' icon');
+    const svgTitle = el.querySelector('svg title');
+    return clean((svgTitle && svgTitle.textContent) || el.getAttribute('data-widget') || el.getAttribute('data-action') || el.getAttribute('data-testid') || el.getAttribute('name') || '');
   }
 
   // Tag/class chain without indexes: identical for repeated list items.
@@ -142,6 +149,18 @@
     return { dialog, found };
   }
 
+  // Is something else on top of this element (a loader, a cookie wall, a modal without ARIA)?
+  // Only decidable for elements inside the viewport; others are assumed reachable.
+  function coveredBy(el) {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2; const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return null;
+    const top = document.elementFromPoint(x, y);
+    if (!top || el.contains(top) || top.contains(el) || top.closest('[data-tapgraph-overlay]')) return null;
+    if (top.closest('label') && top.closest('label').control === el) return null;
+    return top;
+  }
+
   function describe(el, i) {
     const tag = el.tagName.toLowerCase();
     const d = {
@@ -152,6 +171,7 @@
     if (tid) d.testid = tid;
     if (tag === 'input') d.type = (el.type || 'text').toLowerCase();
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') d.disabled = true;
+    if (coveredBy(el)) d.covered = true;
     if (el.checked || el.getAttribute('aria-checked') === 'true') d.checked = true;
     if (el.getAttribute('aria-expanded') === 'true') d.expanded = true;
     if (el.getAttribute('aria-selected') === 'true' || el.hasAttribute('aria-current')) d.current = true;
@@ -168,7 +188,20 @@
   function snapshot(reason = 'manual') {
     const { dialog, found } = collect();
     els = found;
+    // If one element sits on top of most of the page, say so: nothing under it can be touched.
+    let blocker = null;
+    const tops = new Map();
+    let onScreen = 0;
+    for (const el of found) {
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) continue;
+      onScreen++;
+      const t = coveredBy(el); if (t) tops.set(t, (tops.get(t) || 0) + 1);
+    }
+    const worst = [...tops].sort((a, b) => b[1] - a[1])[0];
+    if (worst && worst[1] >= 3 && worst[1] >= onScreen * 0.6) blocker = clean(worst[0].tagName.toLowerCase() + (worst[0].id ? '#' + worst[0].id : '') + (worst[0].classList[0] ? '.' + worst[0].classList[0] : ''), 60);
     return {
+      blocker,
       url: location.href,
       title: clean(document.title, 100),
       reason,
@@ -258,7 +291,6 @@
   function emitAction(type, target, extra) {
     highlight(null);
     const before = snapshot('pre');           // capture phase: app handlers have not run yet
-    lastSnapshotSig = sigOf(before);
     const el = target ? pointerTarget(target) : null;
     if (target && !el) return;                // click on something inert: not a touch point
     let elIndex = el ? els.indexOf(el) : -1;
@@ -267,7 +299,10 @@
     if (type === 'click' && desc && desc.role === 'checkbox' && el.tagName === 'INPUT') {
       if (el.checked) delete desc.checked; else desc.checked = true;
     }
-    emit({ t: 'action', seq: ++actionSeq, type, el: desc, elIndex, before, ...extra });
+    // The pre-action snapshot is usually identical to the last one sent; do not send it twice.
+    const same = sigOf(before) === lastSnapshotSig;
+    lastSnapshotSig = sigOf(before);
+    emit({ t: 'action', seq: ++actionSeq, type, el: desc, elIndex, ...(same ? {} : { before }), ...extra });
     scheduleIdleSnapshot();
   }
 

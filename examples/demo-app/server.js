@@ -12,10 +12,12 @@ const PRODUCTS = [
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
 
 export function startDemo(port = 4173) {
-  let orderSeq = 1000;
+  let orderSeq = 1000; let resets = 0;
   const server = createServer((req, res) => {
     const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'content-type': type }); res.end(typeof body === 'string' ? body : JSON.stringify(body)); };
     if (req.url === '/api/products') return send(200, PRODUCTS);
+    if (req.url === '/api/reset' && req.method === 'POST') { orderSeq = 1000; resets++; return send(200, { ok: true }); }
+    if (req.url === '/api/resets') return send(200, { resets });
     if (req.url === '/api/orders' && req.method === 'POST') {
       let raw = '';
       req.on('data', (c) => (raw += c));

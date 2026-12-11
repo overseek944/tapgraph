@@ -1,6 +1,7 @@
 // Tiny Shop client. All state lives in memory, so a fresh tab is a clean session.
 // Two flow bugs are planted on purpose; they are marked PLANTED BUG below.
-const state = { products: [], cart: { lines: [], coupon: null }, user: null, orders: [], next: null };
+const saved = localStorage.getItem('tinyshop.user'); // the login survives a reload; everything else is in memory
+const state = { products: [], cart: { lines: [], coupon: null }, user: saved ? { email: saved } : null, orders: [], next: null };
 const view = document.getElementById('view');
 const h = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
@@ -72,7 +73,7 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.remove) { removeLine(Number(t.dataset.remove)); render(); }
   else if (t.id === 'uncoupon') { state.cart.coupon = null; render(); }
   else if (t.id === 'checkout') go('#/checkout');
-  else if (t.id === 'auth') { if (state.user) { state.user = null; go('#/'); } else go('#/signin'); }
+  else if (t.id === 'auth') { if (state.user) { state.user = null; localStorage.removeItem('tinyshop.user'); go('#/'); } else go('#/signin'); }
 });
 document.addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -82,6 +83,7 @@ document.addEventListener('submit', async (e) => {
     render();
   } else if (e.target.id === 'signin') {
     state.user = { email: f.get('email') };
+    localStorage.setItem('tinyshop.user', state.user.email);
     const next = state.next || '#/'; state.next = null;
     go(next);
   } else if (e.target.id === 'order') {

@@ -1,17 +1,18 @@
 # What to do next
 
-*Last updated 2026-12-11, after v0.2 (the co-pilot).*
+*Last updated 2026-12-11, after v0.4.*
 
-State of the project: the full loop works on the bundled demo and is tested: code model → map → live side panel → hub → MCP tools. Nothing has been run on a real application or with a real agent in the loop yet. That is now the only thing that matters.
+State of the project: every part works and is tested on the bundled demo; the scanner and the crawler have each been checked once against real third-party software and reworked (`docs/trials/`). Two things have still never happened and nothing else matters as much:
 
-**Next task: `tasks/04-first-real-session.md`.** It needs the owner: a real app repository, a staging URL, and a tester for an hour.
+1. An AI agent reading a large real codebase with `agent/SETUP.md`.
+2. A human tester using the side panel on a real product, with Claude Code following through `tapgraph mcp`.
 
-If no real app is available yet, do `tasks/01-minimise-recipes.md` (shorter reproduction recipes) or `tasks/03-session-setup.md` (crawler login).
+**Next task: `tasks/04-first-real-session.md`.** It needs the owner: the app repository, a staging URL, a tester for an hour, and a signed-in Claude Code.
 
-Before starting any task:
+If that is not available yet, the open items in `docs/ROADMAP.md` under "Next" are independent of it.
 
 ```bash
-npm install && npm test        # must be green before you change anything
+npm install && npm test        # 28 tests; must be green before you change anything
 ```
 
 Read `AGENTS.md` for the rules.

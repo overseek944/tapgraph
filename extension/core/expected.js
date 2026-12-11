@@ -48,6 +48,10 @@ export function validateModel(m, opts = {}) {
     ids.add(s.id);
     for (const t of s.touchpoints || []) if (!t.name) errors.push(`touch point without name on screen ${s.id}`);
   }
+  for (const c of m?.components || []) {
+    if (!c.id || !(c.usedBy === 'all' || Array.isArray(c.usedBy))) errors.push(`component needs id and usedBy (list of screen ids, or "all"): ${c.id || '?'}`);
+    if (!opts.partial && Array.isArray(c.usedBy)) for (const sid of c.usedBy) if (!ids.has(sid)) errors.push(`component ${c.id}: unknown screen "${sid}"`);
+  }
   for (const kind of ['journeys', 'hazards']) {
     for (const j of m?.[kind] || []) {
       if (!j.id || !Array.isArray(j.steps) || !j.steps.length) errors.push(`${kind} entry needs id and steps: ${j.id || '?'}`);
@@ -60,10 +64,10 @@ export function validateModel(m, opts = {}) {
 
 /** Deterministic merge of per-module part files written by the setup agent. Later parts win on conflicts. */
 export function mergeModels(parts) {
-  const out = { version: 1, app: {}, screens: [], state: [], journeys: [], hazards: [] };
+  const out = { version: 1, app: {}, screens: [], components: [], state: [], journeys: [], hazards: [] };
   for (const p of parts) {
     Object.assign(out.app, p.app || {});
-    for (const key of ['screens', 'state', 'journeys', 'hazards']) {
+    for (const key of ['screens', 'components', 'state', 'journeys', 'hazards']) {
       for (const item of p[key] || []) {
         const i = out[key].findIndex((x) => x.id === item.id);
         if (i < 0) out[key].push(item);
@@ -73,6 +77,16 @@ export function mergeModels(parts) {
           out[key][i] = { ...out[key][i], ...item, touchpoints: tps };
         } else out[key][i] = item;
       }
+    }
+  }
+  // Shared components (header, a dialog used on twenty screens) are described once and
+  // spread onto every screen that uses them.
+  for (const c of out.components) {
+    const targets = c.usedBy === 'all' ? out.screens : out.screens.filter((s) => (c.usedBy || []).includes(s.id));
+    for (const s of targets) {
+      s.touchpoints = s.touchpoints || [];
+      for (const t of c.touchpoints || []) if (!s.touchpoints.some((x) => loose(x.name) === loose(t.name))) s.touchpoints.push({ ...t, from: c.id });
+      for (const r of c.reads || []) { s.reads = s.reads || []; if (!s.reads.includes(r)) s.reads.push(r); }
     }
   }
   return out;
@@ -188,17 +202,33 @@ export function compareExpected(graphs, model, opts = {}) {
     }
   }
 
+  // Roles: a scenario on a screen that lists roles must be done once per role. Screens without roles count once.
+  const rolesOf = (screenId) => { const r = idx.byId.get(screenId)?.roles; return r && r.length ? r : ['']; };
+  const walks = graphs.flatMap((g) => g.walks.filter((w) => by.includes(w.source)).map((w) => ({ g, w })));
+  const roleHit = (role, w) => role === '' || (w.role || '').toLowerCase() === role.toLowerCase();
+
   const sequences = idx.sequences.map((seq) => {
     let best = 0;
-    for (const g of graphs) for (const w of g.walks) if (by.includes(w.source)) best = Math.max(best, progressIn(g, w.steps, seq, idx));
-    return { id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
+    for (const { g, w } of walks) best = Math.max(best, progressIn(g, w.steps, seq, idx));
+    const roles = rolesOf(seq.steps[0].screen);
+    const doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && progressIn(g, w.steps, seq, idx) >= seq.steps.length));
+    return { roles, doneRoles, id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
   });
 
+  for (const s of screens) {
+    const roles = rolesOf(s.id);
+    for (const tp of s.touchpoints) {
+      tp.roles = roles;
+      tp.doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && w.steps.some((id) => { const t = g.transitions[id]; return routeMatches(g.states[t.from].route, s.route) && sameTouch(t.label, tp); })));
+    }
+  }
+  // Variants (empty / error / with data ...) cannot be recognised automatically; the tester ticks them in the side panel.
+  const variants = idx.screens.flatMap((s) => (s.variants || []).map((v) => ({ screen: s.id, screenName: s.name || s.id, variant: v, seen: graphs.some((g) => (g.variantsSeen || []).some((x) => x.screen === s.id && x.variant === v && by.includes(x.source))) })));
   const tps = screens.flatMap((s) => s.touchpoints);
   const count = (list, f) => ({ total: list.length, done: list.filter(f).length });
   const seqDone = sequences.filter((s) => s.status === 'done').length;
   return {
-    screens, unexpected, sequences,
+    screens, unexpected, sequences, variants,
     summary: {
       screens: count(screens, (s) => s.tested), screensSeen: count(screens, (s) => s.seen),
       touchpoints: count(tps, (t) => t.tested),
@@ -206,7 +236,11 @@ export function compareExpected(graphs, model, opts = {}) {
       hazards: count(sequences.filter((s) => s.kind === 'hazard'), (s) => s.status === 'done'),
       effects: count(sequences.filter((s) => s.kind === 'effect'), (s) => s.status === 'done'),
       // every touch point + every cause→effect check + every journey + every risky sequence
-      scenarios: { total: tps.length + sequences.length, done: tps.filter((t) => t.tested).length + seqDone },
+      variants: count(variants, (v) => v.seen),
+      scenarios: { total: tps.length + sequences.length + variants.length, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length },
+      // the same list, counted once per role that can reach each scenario
+      matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length },
+      roles: [...new Set(idx.screens.flatMap((s) => s.roles || []))],
     },
   };
 }
@@ -219,11 +253,18 @@ export function gapsMarkdown(cmp) {
     `- Touch points tested: **${s.touchpoints.done}/${s.touchpoints.total}**`,
     `- Journeys completed: **${s.journeys.done}/${s.journeys.total}**`,
     `- Risky sequences (hazards) tried: **${s.hazards.done}/${s.hazards.total}**`,
-    `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}**`, ''];
+    `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}**`,
+    `- Screen variants seen: **${s.variants.done}/${s.variants.total}**`,
+    ...(s.roles.length ? [`- Counted per role (${s.roles.join(', ')}): **${s.matrix.done}/${s.matrix.total}**`] : []), ''];
   const open = cmp.sequences.filter((q) => q.status !== 'done' && q.kind !== 'effect');
   const effects = cmp.sequences.filter((q) => q.status !== 'done' && q.kind === 'effect');
   if (open.length) L.push('## Sequences still to walk', '', ...open.map((q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}`), '');
   if (effects.length) L.push('## Cause → effect checks still open', '', ...effects.map((q) => `- ${q.name}. ${q.why}`), '');
+  const perRole = [...cmp.screens.flatMap((x) => x.touchpoints.map((t) => ({ name: `${t.name} on ${x.name}`, roles: t.roles, doneRoles: t.doneRoles }))), ...cmp.sequences.map((q) => ({ name: q.name, roles: q.roles, doneRoles: q.doneRoles }))]
+    .filter((x) => x.roles[0] !== '' && x.doneRoles.length && x.doneRoles.length < x.roles.length);
+  if (perRole.length) L.push('## Done for some roles but not all', '', ...perRole.map((x) => `- ${x.name}: still to do as **${x.roles.filter((r) => !x.doneRoles.includes(r)).join(', ')}**`), '');
+  const unseenV = cmp.variants.filter((v) => !v.seen);
+  if (unseenV.length) L.push('## Screen variants nobody has ticked', '', ...unseenV.map((v) => `- ${v.screenName}: ${v.variant}`), '');
   const never = cmp.screens.filter((x) => !x.seen);
   if (never.length) L.push('## Screens in the code that nobody has reached', '', ...never.map((x) => `- ${x.name} (${x.route})`), '');
   const untested = cmp.screens.filter((x) => x.seen).flatMap((x) => x.touchpoints.filter((t) => !t.tested).map((t) => `- ${t.name} on ${x.name}${t.does ? ` — ${t.does}` : ''}`));

@@ -129,7 +129,7 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   for (const e of elements) {
     const k = baseKey(e);
     (e.region === 'chrome' ? ctxKeys : keys).add(k + flagsOf(e));
-    if (e.disabled) continue;
+    if (e.disabled || e.covered) continue; // visible but not usable right now
     const a = actions.get(k);
     if (a) a.count++;
     else actions.set(k, { key: k, label: labelOf(e), role: e.role, elIndex: e.i, selector: e.selector, external: !!e.external || !!e.newTab, region: e.region, count: 1 });

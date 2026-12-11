@@ -84,3 +84,28 @@ Append-only. One section per working session: what was asked, what was built, wh
 **Wrong turn**: the first replay navigated with `tabs.update` followed by `tabs.reload`; the reload raced the navigation and reloaded the old hash URL. Fixed by loading `about:blank` first and waiting for each load to complete.
 
 **Not verified**: replay on an app with server-side state, logins that expire, or steps that depend on data created earlier in the session.
+
+## Session 1, part 4 — 2026-12-11 — v0.4, hardening against real things
+
+**Asked**: "keep building… complete everything e2e, test everything and only then notify me."
+
+**Reading taken**: work through every roadmap item that does not need the owner's own application or a signed-in Claude Code, test in a real browser, and check the two riskiest assumptions against software this project did not write.
+
+**Built**
+
+1. Real-world checks (`docs/trials/2026-12-11-real-world-checks.md`): scanner on cal.com (3.4 lakh lines), crawler on AdminLTE. Fixes that came out of them: unit merging/typing/ordering, tests and data set aside, endpoint classification, agreed screen ids, shared components, per-state cross-cutting items, covered-control and blocker detection, download handling, styled checkboxes, icon-only names, variant names, snapshot de-duplication.
+2. Scenarios per role; screen variants ticked by the tester.
+3. Crawler session setup: `tapgraph login`, `--storage-state`, `--setup`, `--reset-url`, `--role`.
+4. Saved paths: open a teammate's trace in the side panel and Return here.
+5. Stable unit ids + content hashes: a re-scan re-queues exactly the changed units.
+6. Scenarios tab in the HTML report (`tapgraph view --model`).
+7. Side-panel speed: event cache in the service worker; a test holds live advice under 1.5 s for a 1,500-step session against a 300-screen map.
+8. CI workflow.
+
+**Verified**: 28 tests; full demo run still finds both planted bugs.
+
+**Could not be done here**
+
+- `claude` exists in the build sandbox but is not signed in, so neither playbook was run by Claude Code. The MCP link remains tested with a scripted client.
+- No real application with a login, server state and a human tester.
+- The sandbox blocks most hosts, so the crawler was tried on a locally served real UI, not on a live site.

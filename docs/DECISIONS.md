@@ -64,3 +64,21 @@ Third brief: "we don't have to find the bugs for them". Error detection stays be
 
 ### 2026-12-11 — "Return here" replays the tester's own steps and pauses for typing
 Restoring arbitrary app state is impossible from outside; replaying the recorded steps from the session's first URL is possible and honest. Typed values are never recorded (privacy rule), so replay stops at typing steps and asks the tester. It reloads through a blank page so in-memory state is really reset, stops with a message when a step's control is not there, and cannot undo server-side effects. It only ever runs when the tester presses the button.
+
+### 2026-12-11 — Scenarios are owed once per role; variants are ticked by a human
+"All permutations and combinations" in practice means role × scenario and data situation × screen. Roles come from the model and from what the tester says they are signed in as; a scenario done as admin is still owed as member. Variants (empty, error, permission-limited) cannot be recognised reliably from the DOM, so the tester ticks the one in front of them rather than the tool guessing.
+
+### 2026-12-11 — One agreed screen id per route, and shared components
+Seen on a real monorepo: route files are thin and the controls live in components in other units, read hours apart, possibly by another agent. The scanner assigns the id; parts attach to it; merge unites. Shared UI is modelled once as a component with `usedBy`.
+
+### 2026-12-11 — The hazard pass is per piece of state
+A merged model of a large product does not fit one prompt. Each shared state id becomes one small item listing its writers and readers. This also makes "an empty list of hazards" a normal, checkable answer per item.
+
+### 2026-12-11 — Covered controls are not touch points
+Seen on a real admin template: a loader left on top of the page made every control "available" and unclickable. The page agent now asks the browser what is on top of each control. Controls outside the viewport are assumed reachable, because that cannot be decided without scrolling the tester's page.
+
+### 2026-12-11 — Snapshots are not sent twice
+An action used to carry a full copy of the snapshot that had just been sent. Traces of a real admin UI were 40 KB per step. The action now omits `before` when it equals the last snapshot; readers fall back to the last snapshot. Old traces still build.
+
+### 2026-12-11 — Agent turns were not built
+Letting the tool press untested controls in the tester's own tab would cover the list faster, but the owner's direction is that the tester tests and the tool assists; on a live URL an unintended click is costly; and presses made by the tool should not count as tested. It stays on the roadmap behind an explicit owner decision.

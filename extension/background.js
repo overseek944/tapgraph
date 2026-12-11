@@ -28,18 +28,37 @@ async function stopRecording() {
   return session;
 }
 
-async function exportTrace() {
+// Events of the current session, kept in memory so the side panel does not re-read all of storage
+// on every click. Storage stays the source of truth; the cache is rebuilt when the worker wakes up.
+let cache = null; // { id, keys: string[], events: any[] }
+async function loadCache(session) {
+  if (cache && cache.id === session.id) return cache;
   const all = await chrome.storage.local.get(null);
-  const session = all.session;
-  if (!session) return null;
   const prefix = `ev:${session.id}:`;
-  const events = Object.keys(all).filter((k) => k.startsWith(prefix)).sort().map((k) => all[k]);
-  return { version: 1, id: session.id, source: 'manual', startedAt: session.startedAt, baseUrl: session.baseUrl, meta: session.meta, events };
+  const keys = Object.keys(all).filter((k) => k.startsWith(prefix)).sort();
+  cache = { id: session.id, keys, events: keys.map((k) => all[k]) };
+  return cache;
+}
+async function addEvent(session, key, ev) {
+  await chrome.storage.local.set({ [key]: ev });
+  if (!cache || cache.id !== session.id) return;
+  if (cache.keys.includes(key)) return;
+  let i = cache.keys.length;
+  while (i > 0 && cache.keys[i - 1] > key) i--;
+  cache.keys.splice(i, 0, key); cache.events.splice(i, 0, ev);
+}
+
+async function exportTrace() {
+  const { session } = await get('session');
+  if (!session) return null;
+  const { events } = await loadCache(session);
+  return { version: 1, id: session.id, source: 'manual', startedAt: session.startedAt, baseUrl: session.baseUrl, meta: session.meta, events: [...events] };
 }
 
 /** Remove recorded sessions; keep the loaded map, model and settings. */
 async function clearAll() {
   const all = await chrome.storage.local.get(null);
+  cache = null;
   await chrome.storage.local.remove(Object.keys(all).filter((k) => k === 'session' || k.startsWith('ev:')));
 }
 
@@ -69,7 +88,8 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     const { session } = await get('session');
     if (msg.type === 'event') {
       if (session && session.active && sender.tab && sender.tab.id === session.tabId) {
-        await chrome.storage.local.set({ [`ev:${session.id}:${pad(msg.ev.ts, 14)}:${pad(msg.ev.n || 0, 7)}`]: msg.ev });
+        await loadCache(session);
+        await addEvent(session, `ev:${session.id}:${pad(msg.ev.ts, 14)}:${pad(msg.ev.n || 0, 7)}`, msg.ev);
         forward(session, msg.ev);
       }
       return respond(true);
@@ -80,9 +100,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'export') return respond(await exportTrace());
     if (msg.type === 'clear') return respond(await clearAll());
     // ---- journal: notes, and returning to an earlier point by replaying the tester's own steps ----
-    if (msg.type === 'mark' && session) {
+    if ((msg.type === 'mark' || msg.type === 'variant') && session) {
       const ts = Date.now();
-      await chrome.storage.local.set({ [`ev:${session.id}:${pad(ts, 14)}:${pad(9999999, 7)}`]: { t: 'mark', label: String(msg.label).slice(0, 200), ts } });
+      const ev = msg.type === 'mark' ? { t: 'mark', label: String(msg.label).slice(0, 200), ts } : { t: 'variant', screen: msg.screen, variant: msg.variant, ts };
+      await loadCache(session);
+      await addEvent(session, `ev:${session.id}:${pad(ts, 14)}:${pad(9999999, 7)}`, ev);
+      forward(session, ev);
       return respond(true);
     }
     if (msg.type === 'resume' && session) {

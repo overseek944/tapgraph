@@ -212,6 +212,13 @@ test('code scan: finds routes, cuts a codebase into readable units, keeps progre
   first.units[0].status = 'done';
   writeFileSync(join(root, '.tapgraph/setup/queue.json'), JSON.stringify(first));
   assert.equal(writeSetup(root, scan(root, { maxUnitLoc: 100 })).queue.units[0].status, 'done', 'a re-scan keeps finished units');
+  // change one file of that unit: same id, but it must be read again
+  const inv2 = scan(root, { maxUnitLoc: 100 });
+  put(inv2.units[0].files[0], '// edited\nexport default function P(){ return 1 }\n');
+  const q3 = writeSetup(root, scan(root, { maxUnitLoc: 100 })).queue;
+  assert.equal(q3.units.find((u) => u.id === first.units[0].id).status, 'pending', 'a changed unit goes back to pending under the same id');
+  assert.ok(q3.units.filter((u) => u.status === 'pending').length >= 1);
+  assert.deepEqual(scan(root, { maxUnitLoc: 100 }).tests, [], 'no tests in this fixture');
 });
 
 test('hub + MCP: an agent can follow a session and send the tester a hint', async () => {
@@ -295,4 +302,59 @@ test('journal: every step in order with notes, as copy-ready text', async () => 
   const text = stepsText(tl);
   assert.match(text, /^Start at http:\/\/app\.test\/\n1\. Click “Open list” → \/list\n {3}\(list looks short\)\n2\. Type into “Search” → \/list\n3\. Click “Delete” → \/list {2}\[failed: DELETE \/api\/items\/:id → 500\]$/);
   assert.equal(stepsText(tl, 0).split('\n').length, 2);
+});
+
+test('roles and variants: a scenario counts once per role; variants are ticked by the tester', async () => {
+  const { compareExpected } = await import('../src/core/expected.js');
+  const m = { version: 1, screens: [
+    { id: 'home', name: 'Home', route: '/', roles: ['admin', 'member'], variants: ['first visit', 'returning'], touchpoints: [{ name: 'Open list' }] },
+    { id: 'list', name: 'Item list', route: '/list', touchpoints: [{ name: 'Home' }] },
+  ] };
+  const asAdmin = { ...manual, id: 'a', meta: { role: 'Admin' }, events: [...manual.events, { t: 'variant', screen: 'home', variant: 'returning' }] };
+  let c = compareExpected([buildGraph([asAdmin])], m);
+  assert.deepEqual(c.summary.scenarios, { total: 4, done: 3 });           // 2 touch points + 2 variants; one variant unticked
+  assert.deepEqual(c.summary.matrix, { total: 5, done: 3 });              // "Open list" is owed once more, as member
+  assert.deepEqual(c.screens[0].touchpoints[0].doneRoles, ['admin']);
+  c = compareExpected([buildGraph([asAdmin, { ...manual, id: 'b', meta: { role: 'member' } }])], m);
+  assert.deepEqual(c.summary.matrix, { total: 5, done: 4 });
+  assert.equal(compareExpected([buildGraph([{ ...asAdmin, source: 'crawl' }])], m).summary.variants.done, 0, 'only testers can tick a variant');
+});
+
+test('live advice stays fast on a long session against a large map', async () => {
+  const { prepare, advise, timeline } = await import('../src/core/live.js');
+  const screens = Array.from({ length: 300 }, (_, i) => snap('/s' + i, ['Next', 'Prev', 'A' + (i % 7), 'B' + (i % 5)]));
+  const walkOf = (n, seed) => { const ev = [{ t: 'snapshot', snap: screens[0] }]; let at = 0; for (let k = 0; k < n; k++) { const to = (at + 1 + ((k * seed) % 3)) % 300; ev.push(click(screens[at], k % 2 ? 'Next' : 'A' + (at % 7)), { t: 'snapshot', snap: screens[to] }); at = to; } return ev; };
+  const map = buildGraph([trace('big-crawl', 'crawl', walkOf(6000, 7)), trace('big-manual', 'manual', walkOf(1500, 5))]);
+  const ctx = prepare(map, null);
+  const session = trace('long', 'manual', walkOf(1500, 11));
+  const t0 = Date.now();
+  const a = advise(ctx, session);
+  const tl = timeline(ctx, session);
+  const ms = Date.now() - t0;
+  assert.equal(a.session.actions, 1500);
+  assert.equal(tl.steps.length, 1500);
+  assert.ok(ms < 1500, `advice for a 1,500-step session took ${ms} ms`);
+});
+
+test('code model at scale: agreed screen ids from the scanner, shared components spread on merge', async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { scan } = await import('../src/setup/scan.js');
+  const { mergeModels, validateModel } = await import('../src/core/expected.js');
+  const root = mkdtempSync(join(tmpdir(), 'tg-ids-'));
+  const put = (rel, text) => { mkdirSync(join(root, rel, '..'), { recursive: true }); writeFileSync(join(root, rel), text); };
+  put('app/bookings/[status]/page.tsx', 'export default 1\n'); put('app/page.tsx', 'export default 1\n'); put('app/bookings/[uid]/page.tsx', 'export default 1\n');
+  assert.deepEqual(scan(root).routes.map((r) => r.screenId).sort(), ['bookings-status', 'bookings-uid', 'home']);
+  // two units, read separately, agree on the id; a third describes a shared header once
+  const merged = mergeModels([
+    { version: 1, screens: [{ id: 'bookings-status', route: '/bookings/[status]', touchpoints: [{ name: 'Cancel booking' }] }, { id: 'home', route: '/' }] },
+    { version: 1, screens: [{ id: 'bookings-status', route: '/bookings/[status]', touchpoints: [{ name: 'Reschedule' }] }] },
+    { version: 1, components: [{ id: 'top-bar', usedBy: 'all', reads: ['auth.user'], touchpoints: [{ name: 'Sign out', writes: ['auth.user'] }] }] },
+  ]);
+  assert.deepEqual(validateModel(merged), []);
+  assert.deepEqual(merged.screens[0].touchpoints.map((t) => t.name), ['Cancel booking', 'Reschedule', 'Sign out']);
+  assert.deepEqual(merged.screens[1].touchpoints.map((t) => t.name), ['Sign out']);
+  assert.deepEqual(merged.screens[1].reads, ['auth.user']);
+  assert.ok(validateModel({ version: 1, screens: [], components: [{ id: 'c', usedBy: ['ghost'] }] }).length);
 });

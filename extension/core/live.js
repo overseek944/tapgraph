@@ -100,6 +100,10 @@ export function advise(ctx, trace) {
       id: st.id, label: (map?.states[st.id] || sg.states[st.id])?.label || st.label, route: st.route, url: snap.url,
       known: !!map?.states[st.id], testedBefore: !!(map?.states[st.id] && ['manual', 'playwright'].some((s) => map.states[st.id].sources[s])),
       inModel: modelScreens.map((s) => s.name || s.id), modelLoaded: ctx.hasModel,
+      blocker: snap.blocker || null,
+      // variants of this screen from the code model; the tester ticks the one in front of them
+      variants: modelScreens.flatMap((s) => (s.variants || []).map((v) => ({ screen: s.id, variant: v, seen: (trace.events || []).some((e) => e.t === 'variant' && e.screen === s.id && e.variant === v) || !!(map?.variantsSeen || []).some((x) => x.screen === s.id && x.variant === v && x.source !== 'crawl') }))),
+      roles: [...new Set(modelScreens.flatMap((s) => s.roles || []))],
     },
     touchpoints,
     counts: {
@@ -127,10 +131,12 @@ export function advise(ctx, trace) {
  */
 export function timeline(ctx, trace) {
   const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: ctx.map?.states[st.id]?.label || st.label, url: snap.url }; };
-  const steps = []; let pend = null; let start = null;
+  const steps = []; let pend = null; let start = null; let lastSnap = null;
   for (const e of trace.events || []) {
+    if (e.t === 'snapshot') lastSnap = e.snap;
     if (e.t === 'action') {
-      const from = e.before ? where(e.before) : null;
+      if (e.before) lastSnap = e.before;
+      const from = lastSnap ? where(lastSnap) : null;
       if (!start && from) start = from;
       if (pend && from) pend.to = from;
       pend = { n: steps.filter((s) => !s.note).length + 1, type: e.type, label: e.label || e.el?.name || e.el?.role || e.type, el: e.el ? { role: e.el.role, name: e.el.name, struct: e.el.struct, selector: e.el.selector } : null, from, to: null, ts: e.ts, requests: [], failed: [], errors: [] };

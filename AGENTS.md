@@ -8,14 +8,14 @@ Read this first, whether you are a person or an AI agent. `CLAUDE.md` points her
 2. `docs/VISION.md` — the problem and the thesis. Do not drift from it.
 3. `docs/ARCHITECTURE.md` — data flow, trace format, state identity. Read before touching `src/core`.
 4. `docs/ROADMAP.md` — what is done, what is next, in order.
-5. `docs/COPILOT.md` — how a team sets up and uses it.
+5. `docs/COPILOT.md` — how a team sets up and uses it. `docs/trials/` — what happened when parts met real software.
 6. `docs/prompts/NEXT.md` — a paste-ready prompt for the next piece of work.
 
 ## Commands
 
 ```bash
 npm install
-npm test                 # 23 tests; the browser ones need Chrome/Chromium (they skip if none)
+npm test                 # 28 tests; the browser ones need Chrome/Chromium (they skip if none)
 npm run demo             # full pipeline on the demo shop, ~2.5 min, writes examples/demo-app/out/
 npm run demo:app         # just the demo shop on http://localhost:4173
 npm run sync:extension   # REQUIRED after editing src/agent/page-agent.js or anything in src/core

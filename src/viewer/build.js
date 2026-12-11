@@ -12,8 +12,8 @@ const LIBS = ['cytoscape/dist/cytoscape.min.js', 'dagre/dist/dagre.min.js', 'cyt
  * By default the graph library loads from a CDN (small file, easy to share).
  * offline:true inlines it instead, for networks that block CDNs.
  */
-export function buildViewer({ graph, analysis, charters, title = '', offline = false }) {
-  const data = JSON.stringify({ graph, analysis, charters, title }).replace(/</g, '\\u003c');
+export function buildViewer({ graph, analysis, charters, title = '', offline = false, expected = null }) {
+  const data = JSON.stringify({ graph, analysis, charters, title, expected }).replace(/</g, '\\u003c');
   let html = readFileSync(TEMPLATE, 'utf8').replace('__TAPGRAPH_DATA__', () => data);
   if (offline) {
     const inline = LIBS.map((p) => `<script>${readFileSync(require.resolve(p), 'utf8').replace(/<\/script/gi, '<\\/script')}</script>`).join('\n');

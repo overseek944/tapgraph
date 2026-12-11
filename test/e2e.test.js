@@ -16,6 +16,10 @@ let canLaunch = true;
 try { await (await launchBrowser()).close(); } catch { canLaunch = false; }
 const opts = { skip: !canLaunch && 'no browser available', timeout: 180000 };
 const tmp = mkdtempSync(join(tmpdir(), 'tapgraph-'));
+// Chrome that can load an unpacked extension: an explicit path, Chrome for Testing where present, else Playwright's own Chromium.
+const { existsSync } = await import('node:fs');
+const chromePath = process.env.TAPGRAPH_CHROME || (existsSync('/usr/bin/google-chrome') && !process.env.CI ? '/usr/bin/google-chrome' : '');
+const EXT_BROWSER = chromePath ? { executablePath: chromePath } : { channel: 'chromium' };
 
 test('playwright recorder: a scripted test becomes a walk through the graph', opts, async () => {
   const { server, url } = await startDemo(0);
@@ -41,12 +45,37 @@ test('crawler: explores the demo shop and reaches screens behind actions', opts,
   } finally { server.close(); }
 });
 
+test('crawler session setup: saved login, login hook, backend reset per session, role label', opts, async () => {
+  const { saveLogin } = await import('../src/crawler/login.js');
+  const { server, url } = await startDemo(0);
+  const signedIn = (trace) => trace.events.find((e) => e.t === 'snapshot').snap.elements.some((e) => e.name === 'Sign out');
+  try {
+    // 1. a person signs in once (scripted here), the login is saved, the crawl starts signed in
+    const state = join(tmp, 'state.json');
+    await saveLogin({ url, out: state, headless: true, until: async (page) => {
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await page.getByLabel('Email').fill('qa@example.com'); await page.getByLabel('Password').fill('x');
+      await page.locator('#signin').getByRole('button', { name: 'Sign in' }).click();
+      await page.getByRole('button', { name: 'Sign out' }).waitFor();
+    } });
+    const a = await explore({ url, maxActions: 6, storageState: state, resetUrl: url + 'api/reset', role: 'customer' });
+    assert.ok(signedIn(a), 'crawl with a saved login starts signed in');
+    assert.equal(a.meta.role, 'customer');
+    assert.equal((await (await fetch(url + 'api/resets')).json()).resets, 1, 'the backend was reset once for the one session');
+    // 2. or a login hook that runs in every fresh session; what it does is not part of the walk
+    const b = await explore({ url, maxActions: 6, setup: fileURLToPath(new URL('../examples/demo-app/crawl-setup.mjs', import.meta.url)) });
+    assert.ok(signedIn(b), 'crawl with a setup hook starts signed in');
+    const g = buildGraph([b]);
+    assert.ok(!Object.values(g.transitions).some((t) => t.label === 'Sign in'), 'the hook\'s own clicks are not recorded as crawler actions');
+  } finally { server.close(); }
+});
+
 test('chrome extension: records a manual session end to end', opts, async (t) => {
   const ext = fileURLToPath(new URL('../extension', import.meta.url));
   let context;
   try {
     context = await chromium.launchPersistentContext(join(tmp, 'profile'), {
-      headless: false, executablePath: process.env.TAPGRAPH_CHROME || '/usr/bin/google-chrome',
+      headless: false, ...EXT_BROWSER,
       args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
     });
   } catch (e) { return t.skip('cannot launch Chrome with an extension: ' + String(e.message).split('\n')[0]); }
@@ -83,7 +112,7 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     const map = buildGraph([await happyPath(url, join(tmp, 'happy-map.json'))]);
     try {
       context = await chromium.launchPersistentContext(join(tmp, 'profile-panel'), {
-        headless: false, executablePath: process.env.TAPGRAPH_CHROME || '/usr/bin/google-chrome',
+        headless: false, ...EXT_BROWSER,
         args: ['--headless=new', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'],
       });
     } catch (e) { return t.skip('cannot launch Chrome with an extension'); }
@@ -110,6 +139,11 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     assert.match(text, /press Continue shopping on Cart/);
     assert.match(text, /NEVER TESTED\s*Continue shopping/);          // nobody on the team has pressed it from the empty cart
     assert.match(text, /WHOLE APP, FROM THE CODE[\s\S]*\/4 risky sequences/i);
+    // the tester ticks the situation in front of them: the empty cart is one of the cart's three variants
+    assert.match(text, /0\/5 screen variants/);
+    await panel.locator('button.chip', { hasText: 'empty' }).click();
+    await panel.locator('button.chip.on', { hasText: 'empty' }).waitFor({ timeout: 5000 });
+    assert.match(await panel.locator('#main').innerText(), /1\/5 screen variants/);
     await page.waitForTimeout(400);
     assert.ok(await page.locator('[data-tapgraph-overlay] > div').count() >= 1, 'untested touch points are outlined on the page');
     // finishing the risky sequence trips the planted bug, and the panel says so with steps
@@ -134,5 +168,48 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await page.getByText('Coupon SAVE10 applied').waitFor({ timeout: 8000 });
     await panel.getByText('Returning to an earlier point').waitFor({ state: 'detached', timeout: 8000 });
     assert.match(await panel.locator('#main').innerText(), /Remove[^\n]*\n[^\n]*\n?May also change: [^\n]*Checkout/);   // Remove changes cart.lines, which Checkout reads
+
+    // A teammate's exported trace can be opened and returned to: the bug report IS the reproduction.
+    const exported = join(tmp, 'teammate.trace.json');
+    (await import('node:fs')).writeFileSync(exported, JSON.stringify(await sw.evaluate(() => self.exportTrace())));
+    await panel.locator('#file-path').setInputFiles(exported);
+    await panel.getByText('Saved path · teammate').waitFor({ timeout: 5000 });
+    await panel.locator('[data-return-saved]').nth(1).click();          // step 2 of their path: Add to cart, then Cart
+    await page.getByRole('button', { name: 'Apply coupon' }).waitFor({ timeout: 15000 });
+    assert.equal(await page.locator('table tr').count(), 1);
   } finally { server.close(); if (context) await context.close(); }
+});
+
+test('page agent on awkward markup: covered controls, page blockers, icon-only buttons', opts, async () => {
+  const { AGENT_PATH } = await import('../src/crawler/explore.js');
+  const { stateOf } = await import('../src/core/fingerprint.js');
+  const browser = await launchBrowser();
+  try {
+    const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+    await context.addInitScript({ path: AGENT_PATH });
+    const page = await context.newPage();
+    const { server, url } = await startDemo(0);
+    try {
+      await page.goto(url);                                   // any real document, so the agent is installed
+      await page.evaluate(() => {
+        document.body.innerHTML = `
+          <button id="menu"><i class="fas fa-bars"></i></button>
+          <button id="x" data-widget="remove"></button>
+          <p style="margin-top:120px"><a href="#a">Reports</a> <a href="#b">Invoices</a> <button>Save</button></p>
+          <div id="wall" style="position:fixed;left:0;top:40px;right:0;bottom:0;background:#fff">Accept cookies to continue</div>`;
+      });
+      let snap = await page.evaluate(() => window.__tapgraph.snapshot());
+      const by = (name) => snap.elements.find((e) => e.name === name);
+      assert.equal(by('bars icon').role, 'button');           // named by its icon, not just "button"
+      assert.ok(by('remove'));                                // named by its wiring
+      assert.equal(by('Save').covered, true);
+      assert.equal(by('bars icon').covered, undefined);       // above the wall
+      assert.equal(snap.blocker, 'div#wall');
+      assert.deepEqual(stateOf(snap).actions.map((a) => a.label), ['bars icon', 'remove'], 'covered controls are not offered as touch points');
+      await page.evaluate(() => document.getElementById('wall').remove());
+      snap = await page.evaluate(() => window.__tapgraph.snapshot());
+      assert.equal(snap.blocker, null);
+      assert.equal(stateOf(snap).actions.length, 5);
+    } finally { server.close(); }
+  } finally { await browser.close(); }
 });

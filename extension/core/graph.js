@@ -24,6 +24,8 @@ export function buildGraph(traces, config = {}) {
     states: /** @type {Record<string, any>} */ ({}),
     transitions: /** @type {Record<string, any>} */ ({}),
     walks: /** @type {any[]} */ ([]),
+    /** screen variants a tester ticked as seen: {screen, variant, source, role} */
+    variantsSeen: /** @type {any[]} */ ([]),
     /**
      * The same walks at full granularity (screen + visible context). Charters are planned here,
      * because "click Cart (2)" is only possible where the header really shows a non-empty cart.
@@ -57,8 +59,9 @@ export function buildGraph(traces, config = {}) {
     let curFull = '';
     let pend = /** @type {any} */ (null);
     let walk = /** @type {any} */ (null);
+    const role = trace.meta?.role || '';
     const startWalk = (entry, full) => {
-      walk = { trace: trace.id, source, entry, steps: [] };
+      walk = { trace: trace.id, source, role, entry, steps: [] };
       if (!g.entries.includes(entry)) g.entries.push(entry);
       if (full && !g.fine.entries.includes(full)) g.fine.entries.push(full);
     };
@@ -103,12 +106,16 @@ export function buildGraph(traces, config = {}) {
       if ((p.errors.length || p.httpErrors.length) && (!t.errorRepro || here.steps < t.errorRepro.steps)) t.errorRepro = here;
     };
 
+    let lastSnap = null; // an action without its own `before` acted on the last snapshot
     for (const ev of trace.events || []) {
       if (ev.t === 'snapshot') {
+        lastSnap = ev.snap;
         const st = addState(ev.snap, source);
         if (pend) { pend.after = st.id; pend.afterFull = st.fullId; } else { cur = st.id; curFull = st.fullId; }
       } else if (ev.t === 'action') {
-        const st = ev.before ? addState(ev.before, source) : null;
+        const beforeSnap = ev.before || lastSnap;
+        if (ev.before) lastSnap = ev.before;
+        const st = beforeSnap ? addState(beforeSnap, source) : null;
         // What the actor saw when acting is the freshest truth about where the last action led
         // (scripted tests click faster than the page agent's settle timer).
         if (pend && st) { pend.after = st.id; pend.afterFull = st.fullId; }
@@ -135,8 +142,10 @@ export function buildGraph(traces, config = {}) {
         pend.errors.push(ev.message);
       } else if (ev.t === 'dialog' && pend) {
         pend.dialogs.push(ev.message);
+      } else if (ev.t === 'variant') {
+        if (!g.variantsSeen.some((v) => v.screen === ev.screen && v.variant === ev.variant && v.role === role && v.source === source)) g.variantsSeen.push({ screen: ev.screen, variant: ev.variant, source, role });
       } else if (ev.t === 'reset') {
-        finalize(); endWalk(); cur = null;
+        finalize(); endWalk(); cur = null; lastSnap = null;
       }
     }
     finalize();
@@ -154,12 +163,14 @@ export function buildGraph(traces, config = {}) {
   g.variations = [...outcomes.values()].filter((v) => v.targets.size > 1)
     .map((v) => ({ state: v.state, key: v.key, label: v.label, context: v.context, targets: [...v.targets.keys()], transitions: [...v.targets.values()] }));
 
-  disambiguateLabels(states, globalKeys);
+  const incoming = new Map();
+  for (const t of Object.values(g.transitions)) if (t.from !== t.to && t.type !== 'back') incoming.set(t.to, [...(incoming.get(t.to) || []), t]);
+  disambiguateLabels(states, globalKeys, incoming);
   return g;
 }
 
 /** States sharing a label get a suffix naming what is unique about them. */
-function disambiguateLabels(states, globalKeys) {
+function disambiguateLabels(states, globalKeys, incoming = new Map()) {
   const byLabel = new Map();
   for (const s of states) byLabel.set(s.label, [...(byLabel.get(s.label) || []), s]);
   for (const group of byLabel.values()) {
@@ -176,7 +187,16 @@ function disambiguateLabels(states, globalKeys) {
       const unique = [...s.actions].sort((a, b) => rank(a) - rank(b))
         .find((a) => a.region === 'main' && !globalKeys.has(a.key) && others.every((o) => !o.actions.some((b) => b.key === a.key)));
       const lost = !unique && s.keys.find((k) => others.every((o) => !o.keys.includes(k)));
-      s.label += unique ? ` [${unique.label.slice(0, 28)}]` : lost ? ` [${lost.split('|').slice(1).join(' ').slice(0, 28)}]` : ` #${i + 1}`;
+      s._suffix = unique ? ` [${unique.label.slice(0, 28)}]` : lost ? ` [${lost.split('|').slice(1).join(' ').slice(0, 28)}]` : null;
+      s._i = i;
     });
+    // Still ambiguous: name the variant by the action that usually leads to it ("Dashboard (after “Notifications”)").
+    for (const s of group) {
+      if (s._suffix) continue;
+      const how = (incoming.get(s.id) || []).sort((a, b) => b.count - a.count)[0];
+      const cand = how ? ` (after “${how.label.slice(0, 26)}”)` : null;
+      s._suffix = cand && !group.some((o) => o !== s && o._suffix === cand) ? cand : ` #${s._i + 1}`;
+    }
+    for (const s of group) { s.label += s._suffix; delete s._suffix; delete s._i; }
   }
 }

@@ -10,7 +10,8 @@
  *
  * The crawler only discovers. It does not count as "tested" in coverage.
  */
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
 import { stateOf, DEFAULT_CONFIG } from '../core/fingerprint.js';
 
@@ -36,7 +37,7 @@ const defaultValue = (el, inputs) => {
 
 /**
  * @param {{url:string, maxActions?:number, pairs?:boolean, back?:boolean, headless?:boolean, config?:any,
- *          deny?:string, settleMs?:number, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
+ *          deny?:string, settleMs?:number, storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
  */
 export async function explore(opts) {
   const { url, maxActions = 150, pairs = true, back = true, headless = true, inputs = {}, log = () => {} } = opts;
@@ -45,7 +46,7 @@ export async function explore(opts) {
   const deny = new RegExp(opts.deny || cfg.deny || DEFAULT_DENY, 'i');
   const trace = {
     version: 1, id: 'crawl-' + Date.now().toString(36), source: 'crawl', startedAt: new Date().toISOString(),
-    baseUrl: url, meta: { maxActions, pairs, back }, events: /** @type {any[]} */ ([]),
+    baseUrl: url, meta: { maxActions, pairs, back, ...(opts.role ? { role: opts.role } : {}) }, events: /** @type {any[]} */ ([]),
   };
   const ev = (e) => { e.ts = Date.now(); trace.events.push(e); return trace.events.length - 1; };
 
@@ -61,6 +62,8 @@ export async function explore(opts) {
   let entryId = '';
   let actions = 0; let resets = 0;
 
+  // Optional project hook: log in through the UI, seed data, dismiss a banner. Runs in every fresh session.
+  const setupFn = opts.setup ? await import(pathToFileURL(resolve(opts.setup)).href).then((m) => m.setup || m.default) : null;
   const browser = await launchBrowser({ headless });
   /** @type {import('playwright-core').BrowserContext} */ let context;
   /** @type {import('playwright-core').Page} */ let page;
@@ -82,22 +85,27 @@ export async function explore(opts) {
     const st = /** @type {any} */ (stateOf(snap, cfg));
     st.snap = snap;
     if (!recipe.has(st.id) || recipe.get(st.id).length > walkKeys.length) recipe.set(st.id, [...walkKeys]);
+    if (snap.blocker && st.actions.length < snap.elements.length / 2) log(`  ${st.label}: most of the page is covered by <${snap.blocker}>; what is underneath cannot be pressed`);
     if (!known.has(st.id)) { known.set(st.id, st); log(`  state ${known.size}: ${st.label}  (${st.actions.length} touch points)`); }
     return st;
   }
 
   async function reset() {
     if (context) await context.close();
-    context = await browser.newContext();
+    context = await browser.newContext(opts.storageState ? { storageState: opts.storageState } : {});
+    // Server-side state would make recipes unrepeatable; ask the backend to reset before each session.
+    if (opts.resetUrl) await context.request.post(opts.resetUrl).catch((e) => log('  reset request failed: ' + e.message));
     await context.addInitScript({ path: AGENT_PATH });
     page = await context.newPage();
     context.on('page', (p) => { ev({ t: 'dialog', message: 'opened new tab: ' + p.url() }); p.close().catch(() => {}); });
     page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) ev({ t: 'error', message: m.text().slice(0, 300) }); });
     page.on('pageerror', (e) => ev({ t: 'error', message: String(e.message || e).slice(0, 300) }));
+    page.on('download', (d) => { ev({ t: 'dialog', message: 'started a download: ' + d.suggestedFilename() }); d.cancel().catch(() => {}); });
     page.on('dialog', (d) => { ev({ t: 'dialog', message: `${d.type()}: ${d.message().slice(0, 200)}` }); d.accept().catch(() => {}); });
     page.on('response', (r) => { const q = r.request(); if (['fetch', 'xhr'].includes(q.resourceType())) ev({ t: 'request', method: q.method(), url: q.url(), status: r.status() }); });
     page.on('requestfailed', (q) => { if (['fetch', 'xhr'].includes(q.resourceType())) ev({ t: 'request', method: q.method(), url: q.url(), status: 0 }); });
-    ev({ t: 'reset' });
+    if (setupFn) await setupFn({ context, page, baseUrl: url });
+    ev({ t: 'reset' }); // anything the hook did is before this marker and is not part of the walk
     resets++; walkKeys = [];
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     cur = await observe('load');
@@ -107,6 +115,7 @@ export async function explore(opts) {
 
   const candidates = (st) => {
     // page-body touch points first: they lead deeper; site-wide navigation can wait
+    if (st.snap.blocker) return back && st.id !== entryId ? [BACK] : []; // the page is covered; pressing through it proves nothing
     const keys = st.actions.filter((a) => !a.external && CLICK_ROLES.has(a.role) && !deny.test(a.label))
       .sort((a, b) => (a.region === 'main' ? 0 : 1) - (b.region === 'main' ? 0 : 1)).map((a) => a.key);
     if (st.snap.elements.some((e) => e.role === 'textbox' && !e.disabled) && st.snap.elements.some((e) => e.disabled)) keys.push(FILL);
@@ -132,11 +141,11 @@ export async function explore(opts) {
     markTried(from.id, key);
     if (key === BACK) {
       if (depth <= 0) return false;
-      ev({ t: 'action', type: 'back', el: null, elIndex: -1, before, label: 'Browser back' });
+      ev({ t: 'action', type: 'back', el: null, elIndex: -1, label: 'Browser back' });
       await page.goBack({ waitUntil: 'domcontentloaded', timeout: 5000 }).catch(() => {});
       depth--;
     } else if (key === FILL) {
-      ev({ t: 'action', type: 'fill', el: null, elIndex: -1, before, label: 'Fill in the form fields' });
+      ev({ t: 'action', type: 'fill', el: null, elIndex: -1, label: 'Fill in the form fields' });
       await autofill(before);
     } else {
       const a = from.actions.find((x) => x.key === key);
@@ -144,8 +153,11 @@ export async function explore(opts) {
       if (a.role === 'button') await autofill(before);
       const h = (await page.evaluateHandle((i) => window['__tapgraph'].el(i), a.elIndex)).asElement();
       if (!h) return false;
-      const at = ev({ t: 'action', type: 'click', el: before.elements.find((e) => e.i === a.elIndex), elIndex: a.elIndex, before });
-      try { await h.click({ timeout: 2000 }); } catch (e) { trace.events.splice(at, 1); log(`  could not click “${a.label}” on ${from.label}: ${String(e.message).split('\n')[0]}`); return false; }
+      // `before` is the snapshot event just above in the trace, so it is not repeated here
+      const at = ev({ t: 'action', type: 'click', el: before.elements.find((e) => e.i === a.elIndex), elIndex: a.elIndex });
+      // styled checkboxes and radios hide the real input under their label: press the label, as a person does
+      const viaLabel = () => (a.role === 'checkbox' || a.role === 'radio') && h.evaluate((el) => (el.labels && el.labels[0] ? (el.labels[0].click(), true) : false)).catch(() => false);
+      try { await h.click({ timeout: 2000 }); } catch (e) { if (await viaLabel()) e = null; if (e) { trace.events.splice(at, 1); log(`  could not click “${a.label}” on ${from.label}: ${String(e.message).split('\n')[0]}`); return false; } }
       depth++;
     }
     actions++;

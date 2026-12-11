@@ -17,7 +17,10 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
 
   // ---- crawler ----
   "inputs": { "coupon": "SAVE10", "email": "qa+bot@example.com" },  // regex on field name → value to type
-  "deny": "log ?out|sign ?out|delete|pay now"                        // never click labels matching this
+  "deny": "log ?out|sign ?out|delete|pay now",                       // never click labels matching this
+  "storageState": "state.json",        // saved login from `tapgraph login`; every crawler session starts from it
+  "setup": "crawl-setup.mjs",          // or: module exporting async setup({ context, page, baseUrl }), run in every fresh session
+  "resetUrl": "https://staging.example.com/test/reset"   // POSTed before every crawler session to clean server state
 }
 ```
 

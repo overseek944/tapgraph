@@ -12,6 +12,10 @@ It also keeps the tester's **journal**:
 - **Add note** pins a remark to the moment ("total looks wrong").
 - **Return here** takes the app back to any earlier point: it reloads the start page and presses the tester's own recorded steps again, visibly. When a step was typing (which is never recorded), it outlines the field and waits for the tester to fill it in and press Continue. If the app does not respond the same way this time, it stops and says where.
 
+- **Open a saved path…** loads a trace a teammate exported and offers the same *Return here* on their steps. A bug report with the trace attached is its own reproduction.
+- **Which situation is this?** When the code model lists variants of a screen (empty, with data, error, permission-limited), the panel shows them as chips; the tester ticks the one in front of them. Each variant is a scenario.
+- If something is **covering the page** (a loader, a cookie wall), the panel says so and does not list what is underneath.
+
 And next to each touch point it says what else that action reaches: **"May also change: Cart, Checkout"**, with a *check the effect* reminder that stays open until the tester has looked.
 
 An AI agent with the codebase open can follow the same session and send hints that only the code can justify.
@@ -33,7 +37,7 @@ An AI agent with the codebase open can follow the same session and send hints th
 
 Anyone on the team can do this. You need Node 20+, Chrome, and the app's repository.
 
-**1. Let an agent read the codebase** (hours for a large codebase; it is resumable).
+**1. Let an agent read the codebase** (hours to days for a very large codebase; it is resumable and can run in parallel).
 
 ```bash
 cd your-app
@@ -41,20 +45,24 @@ npm i -D github:overseek944/tapgraph        # or clone TapGraph next to the app
 npx tapgraph code-scan .                    # inventory + work queue under .tapgraph/setup/
 ```
 
-Open Claude Code in the app repository (a normal Claude subscription is enough) and give it `agent/SETUP.md` from TapGraph as the task; if you copy `.claude/commands/` from TapGraph into the app repo, that is `/tapgraph-setup`. It works through the queue and writes `expected-model.json`. Stop any time; `npx tapgraph setup status` shows progress and the next session continues where it left off. For very large codebases run several sessions on different units.
+Open Claude Code in the app repository (a normal Claude subscription is enough) and give it `agent/SETUP.md` from TapGraph as the task; if you copy `.claude/commands/` from TapGraph into the app repo, that is `/tapgraph-setup`. It works through the queue (screens first, then components, logic, server), then through one small cross-cutting item per piece of shared state, and writes `expected-model.json`. Stop any time; `npx tapgraph setup status` shows progress and the next session continues where it left off. For very large codebases run several sessions at once; units are independent. After code changes, `code-scan` again: only the units whose files changed go back into the queue.
 
 **2. Build the map of the running app** (optional but recommended; repeat per build).
 
 ```bash
-npx tapgraph crawl https://staging.your-app.com --max-actions 600 -o traces/crawl.json
+npx tapgraph login https://staging.your-app.com -o state.json     # sign in by hand once; keep state.json out of git
+npx tapgraph crawl https://staging.your-app.com --storage-state state.json --role admin \
+     --reset-url https://staging.your-app.com/test/reset --max-actions 600 -o traces/crawl-admin.json
 npx tapgraph build traces/*.json -o graph.json
 ```
 
 **3. Install the side panel.** `chrome://extensions` → Developer mode → Load unpacked → TapGraph's `extension/` folder. Pin it. Clicking its icon opens the side panel.
 
+`--setup file.mjs` runs your own login or seeding script in every fresh crawler session instead of a saved login (example: `examples/demo-app/crawl-setup.mjs`). `--reset-url` is optional; without it, data the crawler creates on the server stays there.
+
 ## Every test session
 
-**Tester alone (no agent, no server).** Open the side panel → *Session, map and export* → **Load map…** (`graph.json`) and **Load code model…** (`expected-model.json`) once; they are remembered. Open the app, press **Start**, test. Press **Export trace** at the end and put the file in the team's `traces/` folder.
+**Tester alone (no agent, no server).** Open the side panel → *Session, map and export* → **Load map…** (`graph.json`) and **Load code model…** (`expected-model.json`) once; they are remembered. Enter the **role** you are signed in as: scenarios are counted once per role that can reach them, so the same button pressed as admin and as member are two ticks. Open the app, press **Start**, test. Press **Export trace** at the end and put the file in the team's `traces/` folder.
 
 **Tester + agent.**
 
@@ -87,9 +95,10 @@ Works (tested in a real browser, see `test/e2e.test.js`): live statuses, on-page
 Not yet:
 
 - **The MCP link has been tested at protocol level only**, with a scripted client. It has not yet been run with Claude Code itself.
-- **The setup playbook has been run only on the 150-line demo app.** How good the model is on a huge codebase is unproven; expect to refine `agent/SETUP.md`.
-- The agent cannot act in the tester's browser (no "agent, you try the next five"). The crawler can explore on its own but cannot log in yet.
+- **No agent has yet read a large codebase with the setup playbook.** The scanner and queue were run on a real 3.4-lakh-line product and reworked from what that showed (`docs/trials/`), but the reading itself has only been done on the demo. Expect to refine `agent/SETUP.md`.
+- Claude Code could not be signed in where this was built, so the agent side has only been exercised with a scripted MCP client.
+- The agent cannot act in the tester's browser (no "agent, you try the next five").
 - *Return here* replays in the browser only. It cannot undo what earlier steps did on the server (an order already placed stays placed), and it starts from the session's first URL with whatever login the browser still has.
-- Scenario coverage does not yet repeat each scenario per role or per data variant, and does not enumerate chains longer than the listed ones.
+- Variants are ticked by the tester, not recognised automatically. Chains longer than the listed scenarios are not enumerated.
 - One tab per session. iframes, shadow DOM, canvas apps, drag and drop and hover menus are not captured.
 - Sessions older than the current one stay in extension storage until cleared; export after each session or use the hub.

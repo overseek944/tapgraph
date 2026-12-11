@@ -1,11 +1,13 @@
 # What the code says exists vs what testers have covered
 
-- **Scenarios covered: 9/41** (touch points + cause→effect checks + journeys + risky sequences)
+- **Scenarios covered: 9/46** (touch points + cause→effect checks + journeys + risky sequences)
 - Screens tested: **7/7** (seen at runtime by anyone, crawler included: 7)
 - Touch points tested: **6/18**
 - Journeys completed: **0/3**
 - Risky sequences (hazards) tried: **0/4**
 - Cause → effect checks done: **3/16**
+- Screen variants seen: **0/5**
+- Counted per role (guest, customer): **0/77**
 
 ## Sequences still to walk
 
@@ -32,6 +34,14 @@
 - Sign in on Sign in, then check Checkout. “Sign in” changes user, which Checkout shows
 - Place order on Checkout, then check Products. “Place order” changes cart.lines, which Products shows
 - Place order on Checkout, then check Cart. “Place order” changes cart.lines, cart.coupon, which Cart shows
+
+## Screen variants nobody has ticked
+
+- Cart: empty
+- Cart: with items
+- Cart: with coupon applied
+- Orders: no orders
+- Orders: with orders
 
 ## Touch points in the code that no tester has used
 

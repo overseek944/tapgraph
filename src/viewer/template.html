@@ -101,10 +101,12 @@ h4{margin:14px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
     <div class="tabs" role="tablist">
       <button role="tab" id="tab-plan" aria-selected="true" data-pane="plan">To test<span class="n" id="n-plan"></span></button>
       <button role="tab" id="tab-find" aria-selected="false" data-pane="find">Findings<span class="n" id="n-find"></span></button>
+      <button role="tab" id="tab-scen" aria-selected="false" data-pane="scen" hidden>Scenarios<span class="n" id="n-scen"></span></button>
       <button role="tab" id="tab-info" aria-selected="false" data-pane="info">Details</button>
     </div>
     <div class="pane" id="pane-plan"></div>
     <div class="pane" id="pane-find" hidden></div>
+    <div class="pane" id="pane-scen" hidden></div>
     <div class="pane" id="pane-info" hidden><p class="hint">Select a screen or an action on the graph to see its touch points, who tested it, and what it calls behind the scenes.</p></div>
   </aside>
 </main>
@@ -206,7 +208,7 @@ h4{margin:14px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
   // ---- panes ----
   function showTab(name) {
     document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === name)));
-    ['plan', 'find', 'info'].forEach((p) => ($('pane-' + p).hidden = p !== name));
+    ['plan', 'find', 'scen', 'info'].forEach((p) => ($('pane-' + p).hidden = p !== name));
   }
   document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.pane)));
 
@@ -230,6 +232,23 @@ h4{margin:14px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.06e
     const f = a.findings[+card.dataset.f];
     if (f.repro && f.repro.length <= 25) highlight(f.repro, S[T[f.repro[0]].from].id); else highlight(f.transitions); card.classList.add('sel');
   });
+
+  // ---- scenarios from the code model (tapgraph view --model) ----
+  const X = D.expected;
+  if (X) {
+    $('tab-scen').hidden = false;
+    const s = X.summary;
+    $('n-scen').textContent = `${s.scenarios.done}/${s.scenarios.total}`;
+    const line = (name, c) => `<li><span>${name}</span><span class="mono">${c.done}/${c.total}</span></li>`;
+    const open = X.sequences.filter((q) => q.status !== 'done');
+    const kindPill = (q) => `<span class="pill ${q.kind === 'hazard' ? 'new' : q.kind === 'effect' ? 'seq' : 'ok'}">${q.kind === 'hazard' ? 'RISKY' : q.kind === 'effect' ? 'EFFECT' : 'JOURNEY'}</span>`;
+    $('pane-scen').innerHTML = `<p class="hint">The finite list of scenarios the code defines, and how much of it testers have covered. Only tester and test sessions count.</p>
+      <div class="card plan"><h3>${s.scenarios.done} of ${s.scenarios.total} scenarios covered</h3><ul class="tp">${line('Touch points', s.touchpoints)}${line('Cause → effect checks', s.effects)}${line('Journeys', s.journeys)}${line('Risky sequences', s.hazards)}${line('Screen variants', s.variants)}${s.roles.length ? line('Counted per role (' + esc(s.roles.join(', ')) + ')', s.matrix) : ''}</ul></div>
+      <h4>Still open (${open.length})</h4>${open.map((q) => `<div class="card ${q.kind === 'hazard' ? 'high' : 'medium'}"><h3>${kindPill(q)} ${esc(q.name)}</h3><p>${q.done}/${q.total} steps${q.roles[0] ? ' · roles left: ' + esc(q.roles.filter((r) => !q.doneRoles.includes(r)).join(', ')) : ''}</p>${q.why ? `<p>Why: ${esc(q.why)}</p>` : ''}${q.watch ? `<p>Watch for: ${esc(q.watch)}</p>` : ''}</div>`).join('')}
+      <h4>Touch points no tester has used</h4><ul class="tp">${X.screens.flatMap((sc) => sc.touchpoints.filter((t) => !t.tested).map((t) => `<li><span>${esc(t.name)}</span><span class="mono">${esc(sc.name)}</span></li>`)).join('')}</ul>
+      <h4>Screen variants nobody has ticked</h4><ul class="tp">${X.variants.filter((v) => !v.seen).map((v) => `<li><span>${esc(v.variant)}</span><span class="mono">${esc(v.screenName)}</span></li>`).join('')}</ul>
+      <h4>Screens in the code nobody has reached</h4><ul class="tp">${X.screens.filter((sc) => !sc.seen).map((sc) => `<li><span>${esc(sc.name)}</span><span class="mono">${esc(sc.route)}</span></li>`).join('') || '<li>None.</li>'}</ul>`;
+  }
 
   const src = (o) => Object.entries(o).map(([k, v]) => `${k} ×${v}`).join(', ') || 'none';
   function showState(id) {

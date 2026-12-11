@@ -42,6 +42,12 @@ It is a **prior**, not evidence. Nothing in it counts as seen or tested until a 
     }
   ],
 
+  "components": [                    // shared UI, described once, spread onto screens at merge
+    { "id": "top-bar", "name": "Top bar", "usedBy": "all",      // or ["cart", "checkout"]
+      "reads": ["auth.user"],
+      "touchpoints": [ { "name": "Sign out", "writes": ["auth.user"] } ] }
+  ],
+
   "journeys": [
     { "id": "buy-one", "name": "Buy one item", "priority": "critical",   // critical | high | normal
       "steps": [ { "screen": "products", "touch": "Add to cart" }, { "screen": "cart", "touch": "Checkout" } ] }
@@ -68,8 +74,11 @@ From the model, TapGraph derives the full list of scenarios a tester can complet
 |---|---|---|
 | Touch point | touch point on a screen | the model |
 | Cause → effect check | touch point that `writes` state X × other screen that `reads` X | **mechanically**, from `writes`/`reads` |
+| Screen variant | entry in a screen's `variants` | the model; ticked by the tester in the side panel |
 | Journey | entry in `journeys` | the setup agent |
 | Risky sequence | entry in `hazards` | the setup agent |
+
+**Roles.** When a screen lists `roles`, every scenario that starts on it is owed once per role. The tester states their role in the side panel (the crawler with `--role`); `tapgraph gaps` and the panel show both the plain count and the per-role count, and list what is "done for some roles but not all".
 
 `writes` and `reads` therefore matter a great deal: they are what turns "press this" into "press this, then go and check that". Be thorough with them during setup. `tapgraph gaps` prints `Scenarios covered: n/N`; the side panel shows the same number live.
 
