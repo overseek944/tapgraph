@@ -7,7 +7,7 @@
 - Risky sequences (hazards) tried: **0/4**
 - Cause → effect checks done: **3/16**
 - Screen variants seen: **0/5**
-- Counted per role (guest, customer): **0/77**
+- Counted per role (guest, customer): **8/77**
 
 ## Sequences still to walk
 
@@ -34,6 +34,14 @@
 - Sign in on Sign in, then check Checkout. “Sign in” changes user, which Checkout shows
 - Place order on Checkout, then check Products. “Place order” changes cart.lines, which Products shows
 - Place order on Checkout, then check Cart. “Place order” changes cart.lines, cart.coupon, which Cart shows
+
+## Done for some roles but not all
+
+- Product name link on Products: still to do as **guest**
+- Add to cart on Product page: still to do as **guest**
+- Checkout on Cart: still to do as **guest**
+- Add to cart on Product page, then check Cart: still to do as **guest**
+- Add to cart on Product page, then check Checkout: still to do as **guest**
 
 ## Screen variants nobody has ticked
 

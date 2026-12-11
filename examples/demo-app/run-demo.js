@@ -19,7 +19,7 @@ const config = JSON.parse(readFileSync(new URL('./tapgraph.config.json', import.
 export async function happyPath(url, file) {
   const browser = await launchBrowser();
   const context = await browser.newContext();
-  const rec = await attachRecorder(context, { baseUrl: url, id: 'pw-happy-path', meta: { test: 'checkout.spec: buys one item' } });
+  const rec = await attachRecorder(context, { baseUrl: url, id: 'pw-happy-path', meta: { test: 'checkout.spec: buys one item', role: 'customer' } });
   const page = await context.newPage();
   await page.goto(url);
   await page.getByRole('link', { name: 'Enamel mug' }).click();
