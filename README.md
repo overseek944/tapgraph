@@ -29,7 +29,7 @@ Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
 ```bash
 npm install
-npm test          # 28 tests, including a real-browser run of the side panel on the demo shop
+npm test          # 31 tests, including a real-browser run of the side panel on the demo shop
 npm run demo      # crawls the demo shop, records a happy-path test, builds map + charters + report
 ```
 
@@ -96,9 +96,11 @@ The recorder stores element roles and names, URLs, and request method + path. It
 
 ## Status
 
-v0.4, working prototype. Everything above runs and is covered by 28 tests on the bundled demo app. The code scanner has been run on a real 3.4-lakh-line product and the crawler on a real admin UI, and both were reworked from what broke ([docs/trials/](docs/trials/2026-12-11-real-world-checks.md)).
+v0.5, working prototype. Everything above runs and is covered by 31 tests on the bundled demo app.
 
-Still never done, and the next thing to do: an AI agent reading a large real codebase with the setup playbook, and a human tester using the side panel on a real product with Claude Code following along (the agent link is tested with a scripted MCP client only). Details: [docs/ROADMAP.md](docs/ROADMAP.md).
+It has been run once, end to end, on a real product it does not control: [Actual Budget](https://github.com/actualbudget/actual), 2.5 lakh lines. Agents read the code and produced 65 screens, 1,795 touch points, 30 journeys and 174 hazards; the crawler mapped the running app; a scripted tester worked in it with the side panel while an agent followed over MCP. Fourteen things broke and were fixed, and nine are still wrong. Both lists, with numbers and the model itself, are in [docs/trials/2026-12-11-actual-budget.md](docs/trials/2026-12-11-actual-budget.md). An earlier check of the scanner and crawler alone is in [the first trial](docs/trials/2026-12-11-real-world-checks.md).
+
+What that trial does **not** show: the hazards are hypotheses from reading code and none was reproduced; the agents skimmed part of the code they were given; the tester was a script. Still never done: a QA person using it for a working session, and Claude Code as the co-pilot. Details: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Repository guide
 
@@ -114,9 +116,14 @@ Still never done, and the next thing to do: an AI agent reading a large real cod
 | `src/viewer/` | HTML map |
 | `examples/demo-app/` | demo shop with planted flow bugs and its code model |
 | `docs/` | [co-pilot guide](docs/COPILOT.md), [vision](docs/VISION.md), [architecture](docs/ARCHITECTURE.md), [code model format](docs/EXPECTED-MODEL.md), [config](docs/CONFIG.md), [roadmap](docs/ROADMAP.md), [decisions](docs/DECISIONS.md) |
+| `docs/trials/` | what happened when the tool met real software, including what is still wrong |
 | `docs/prompts/` | the owner's briefs verbatim, the build log, and paste-ready prompts to continue the build with no other context |
 | `AGENTS.md` | rules for anyone (person or agent) changing this repo |
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), the [code of conduct](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md). Trials on real applications are the most useful contribution right now.
+
 ## License
 
-Not chosen yet. The repo is private; pick a license (Apache-2.0 or MIT are the usual choices) before publishing.
+[MIT](LICENSE).

@@ -115,6 +115,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       return respond(session);
     }
     if (msg.type === 'navigate' && session) {
+      // A restart is part of the record: without the marker, the page that loads next would look like
+      // the result of the tester's last click.
+      const ts = Date.now(); const ev = { t: 'reset', ts };
+      await loadCache(session);
+      await addEvent(session, `ev:${session.id}:${pad(ts, 14)}:${pad(9999999, 7)}`, ev);
+      forward(session, ev);
       // Through a blank page, so the app really loads from scratch (a hash-only change would not).
       await loadAndWait(session.tabId, 'about:blank');
       await loadAndWait(session.tabId, msg.url);

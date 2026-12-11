@@ -126,7 +126,10 @@
     if (!d) return null;
     const modal = d.getAttribute('aria-modal') === 'true' || (d.matches && d.matches(':modal'));
     const heading = d.querySelector('h1,h2,h3,[role=heading]');
-    return { el: d, modal, name: clean(d.getAttribute('aria-label') || (heading && heading.textContent) || 'dialog', 60) };
+    // a generic aria-label ("Modal dialog") says nothing; the heading inside names it
+    const aria = d.getAttribute('aria-label') || '';
+    const generic = /^(modal|dialog|modal dialog|popup|pop-up|overlay)$/i.test(aria.trim());
+    return { el: d, modal, name: clean((!generic && aria) || (heading && heading.textContent) || aria || 'dialog', 60) };
   }
 
   function collect() {
@@ -206,7 +209,9 @@
       title: clean(document.title, 100),
       reason,
       dialog: dialog ? dialog.name : null,
-      headings: [...document.querySelectorAll('h1,h2')].filter(visible).slice(0, 6).map((h) => clean(h.textContent, 60)),
+      // h1s first: the first entry is used as the screen's name, and an h2 deep in the page is a poor one
+      headings: [...document.querySelectorAll('h1'), ...document.querySelectorAll('h2')].filter(visible).slice(0, 6).map((h) => clean(h.textContent, 60)),
+      hasH1: [...document.querySelectorAll('h1')].some(visible),
       elements: found.map(describe),
     };
   }

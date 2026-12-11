@@ -11,6 +11,7 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
   "neverCollapse": ["nav"],       // regexes on element structure: never collapse
   "ignore": ["button\\|Chat with us", "link\\|.*ago$"],   // regexes on "role|name": drop volatile elements
   "query": "ignore",              // "ignore" | "keys" | "full": how much of ?query is part of the route
+  "chrome": ["div\\.sidebar"],     // regexes on element structure: always site chrome (menus, top bar), whatever the markup says
 
   // ---- coverage ----
   "testedBy": ["manual", "playwright"],   // trace sources that count as tested
@@ -33,6 +34,7 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
 | Timestamps, counters, usernames create new states | volatile element names | `ignore` them |
 | Crawler stuck at login or a form | default input values rejected | add `inputs` |
 | Crawler pressed something it should not | label not on the deny list | extend `deny`; crawl staging only |
-| Header buttons treated as page content | app does not use `header`/`nav`/`footer` or ARIA landmarks | (roadmap: configurable chrome selectors) |
+| Header or sidebar buttons treated as page content | app does not use `header`/`nav`/`footer` or ARIA landmarks | usually nothing: a control seen on most routes is learned as chrome when the map is built. Force it with `chrome` if the learning misses (few routes crawled) |
+| A screen is named by its URL | the page has no `h1` and no highlighted menu item | load the code model: the panel then uses the model's name for that screen |
 
 The structure string for an element is its tag-and-class path, for example `ul.products>li.card>a.name`. Open a trace file to see the real values for your app.

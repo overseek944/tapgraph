@@ -1,0 +1,325 @@
+# What the code says exists vs what testers have covered
+
+- **Scenarios covered: 34/4932** (touch points + cause→effect checks + screen variants + journeys + risky sequences)
+- Screens tested: **5/65** (seen at runtime by anyone, crawler included: 9)
+- Touch points tested: **14/1795** (a shared component's control counts once)
+- Journeys completed: **1/30**
+- Risky sequences (hazards) tried: **1/174**
+- Cause → effect checks done: **18/2422** (9/1560 state-changing actions followed by a look at something that shows the change; 9/862 places that show state looked at after a change). All action × place combinations: 35,180.
+- Screen variants seen: **0/511**
+- Counted per role (admin, file-owner): **34/4937**
+
+## Sequences still to walk
+
+- [hazard, medium] **One failed bank sync call can block every later sync** — 0/2 steps. Why: useSyncAccountsMutation refuses to start when accountsSyncing is non-empty and returns false without any message (mutations.ts:620-623). The only reset is the last line of the loop, not a finally (mutations.ts:693-728). If send('accounts-bank-sync') throws for one account, the remaining ids stay in accountsSyncing and every later sync is skipped until resetApp.
+- [hazard, medium] **Switching budget file during a bank sync writes the old sync state into the new file** — 0/2 steps. Why: closeBudget runs resetApp, which resets the account slice (accountsSlice.ts:84), but the in-flight loop keeps dispatching setAccountsSyncing for the remaining ids and then setNewTransactions and markUpdatedAccounts (mutations.ts:713-727). The old budget's ids can reappear as syncing, blocking sync, and its transaction ids can be highlighted in the next file.
+- [hazard, low] **Account unlinked while its sync is running can come back marked as failed** — 0/2 steps. Why: Unlink clears failure through markAccountSuccess, but the running loop later calls handleSyncResponse, which dispatches markAccountFailed for that id on a SyncError (mutations.ts:757-768) without checking that the account is still linked.
+- [hazard, medium] **Full-screen "Creating budget..." / "Loading..." can get stuck** — 0/2 steps. Why: createBudget sets loadingText then awaits send('create-budget') with no try/finally (budgetfilesSlice.ts:185-212); if it rejects, loadingText is never cleared. loadBudget (:68-126) and downloadBudget (:352-430, throw at :419) have the same shape. resetApp deliberately keeps loadingText, and modals are hidden while it is set.
+- [hazard, low] **Loading a backup flashes the file list and has no loading text** — 0/1 steps. Why: loadBackup awaits closeBudget (which clears loadingText when done), then send('backup-load') with no loading state, then loadBudget (budgetfilesSlice.ts:438-448). Between those awaits prefs.local.id is empty, so ManagementApp renders; a failure of backup-load surfaces only as a rejected-thunk toast with the budget already closed.
+- [hazard, medium] **User directory route still mounted and open to anyone after Stop using a server** — 0/2 steps. Why: setURL(null) only updates the URL (ServerContext.tsx:171-179); multiuserEnabled and availableLoginMethods are only refreshed when a server URL exists (ServerContext.tsx:127-140) so an old OpenID server leaves useMultiuserEnabled() true (ServerContext.tsx:58-62). ManagementApp then mounts /user-directory (ManagementApp.tsx:132-145), and ProtectedRoute passes because hasPermission returns true whenever there is no server URL (AuthProvider.tsx:23-30).
+- [hazard, low] **Connecting to a different server keeps the old session token until sign-out completes** — 0/2 steps. Why: set-server-url removes user-token only when url is null (main.ts:100-102) and otherwise stores the new URL right away (main.ts:117-119). ConfigServer.onSubmit signs out only after that and does not catch a failure (ConfigServer.tsx:353-366), so closing the tab or an error in subscribe-sign-out leaves the old token paired with the new server.
+- [hazard, low] **Session length differs between password login and OpenID login** — 0/2 steps. Why: The same token_expiration number is minutes for password sessions (accounts/password.js:146-153) and seconds for OpenID sessions (accounts/openid.ts:331-334). A non-numeric value is 'never' for password but 10 minutes for OpenID (openid.ts:335). The server note already marks this UNCLEAR.
+- [hazard, high] **Connect to another server posts the old token to the new server** — 0/3 steps. Why: ConfigServer onSubmit calls setServerUrl(httpUrl) first (components/manager/ConfigServer.tsx:353), which stores the new URL and calls setServer (loot-core main.ts:117-119), and only then dispatches signOut() (ConfigServer.tsx:367). The backend signOut reads the stored user-token and POSTs it to getServer().SIGNUP_SERVER + '/logout' (auth/app.ts:302-308), so the old session is not revoked on the old server and the token goes to the new one.
+- [hazard, medium] **Don't use a server / Stop using a server only forgets the token locally** — 0/2 steps. Why: set-server-url with null removes user-token without calling the server's logout (main.ts:101-102), then the UI dispatches loggedIn() and navigates to / (ConfigServer touch points). user.data is refreshed via getUserData, but the server session stays valid and a budget file remains in 'synced' state.
+- [hazard, medium] **Password changed, auto sign-in fails, UI still looks signed in** — 0/2 steps. Why: ChangePassword onSetPassword shows 'Password successfully changed', then calls subscribe-sign-in; on error it only sets message null and error 'sign-in-failed' and returns without refreshing user data (ChangePassword.tsx:52-64). The old token was revoked by the server (page text: signs out everyone), but Redux user.data is unchanged.
+- [hazard, medium] **Sign out races: user data, prefs and budget close not awaited** — 0/2 steps. Why: signOut awaits only send('subscribe-sign-out'); getUserData, loadGlobalPrefs and closeBudget are fired with void (users/usersSlice.ts:37-45) and allFiles is nulled on fulfilled (budgetfiles/budgetfilesSlice.ts:514). ManagementApp renders protected content only when userData && files (ManagementApp.tsx:118), and FinancesApp stays up until prefs.local.id clears.
+- [hazard, low] **Admin pages flash 'You don't have permission' before showing** — 0/2 steps. Why: ProtectedRoute starts with permissionGranted=false and flips it in an effect (auth/ProtectedRoute.tsx:23-45), so the first paint is the denial message; for non-admins the route and the menu item are separate checks (LoggedInUser hides the item only). With validateOwner and files not yet loaded, a file owner is denied until allFiles arrives.
+- [hazard, medium] **Expired login while a budget is open** — 0/2 steps. Why: tokenExpired is read only when user.data changes (components/App.tsx:139-159); getUserData runs on load, loggedIn and Refresh, so a session that expires mid-use only shows the sticky 'Login expired' toast after the next reload, while sync and user edits fail with token-expired errors in modals (EditUser.tsx:34).
+- [hazard, medium] **A stale callback page erases the state of the bank link in progress** — 0/3 steps. Why: The callback reads enablebanking_auth_state from localStorage (EnableBankingCallback.tsx:16) and on a mismatch removes the key (:46-52) before showing "state mismatch". A stale callback URL (history/Back, a second tab, an earlier attempt) therefore deletes the state set by the new attempt (enablebanking.ts:72), so the real callback fails the same check. The starter only clears its own state (:118).
+- [hazard, low] **Reauthorize does nothing for unsupported sync sources** — 0/1 steps. Why: The Reauthorize button only handles enableBanking and goCardless sources, other sources fall through with no feedback (AccountSyncCheck.tsx:228 and the surrounding handler).
+- [hazard, medium] **Changing months shown near the last month shifts or loops the start month** — 0/4 steps. Why: startMonth is a per-budget local pref while maxMonths is a global pref (index.tsx:48-53). DynamicBudgetTable re-clamps in an effect that calls the async onMonthSelect and lists onMonthSelect as a dependency (DynamicBudgetTable.tsx:77-96). onMonthSelect sets the pref twice around awaited prewarms and its "warmingMonth === month" check is always true (index.tsx:83-112).
+- [hazard, low] **Budget reopens on an old month** — 0/3 steps. Why: budget.startMonth is stored per budget and device (index.tsx:48-49) and is never reset when the calendar month changes or the budget type switches; only the clamp (DynamicBudgetTable.tsx:77) and the Today/0 key (:125-141, which centers differently per type) move it.
+- [hazard, low] **Window closed while minimized can reopen off-screen** — 0/2 steps. Why: saveState stores win.getBounds() for x/y even when minimized (window-state.ts:36-48); on Windows minimized bounds are about -32000. validateState accepts any integer x/y and only adjusts when the display bounds changed (:93-123), so the next launch restores to those coordinates. The write is a synchronous writeFileSync on close with no try/catch (:51-57).
+- [hazard, low] **Mobile schedules filter is lost on Back while payees, rules and tags keep theirs** — 0/3 steps. Why: MobilePayeesPage, MobileRulesPage and MobileTagsPage store the filter in the ?filter= URL param and pass it on to the detail route (MobileRulesPage.tsx:44-51,130). MobileSchedulesPage keeps it in useState with no URL param (MobileSchedulesPage.tsx:35-36, 92), as it does showCompleted.
+- [hazard, medium] **Calendar transaction list can lag behind the calendar after quick sort or filter changes** — 0/3 steps. Why: The effect at Calendar.tsx:196-221 awaits send('make-filters-from-conditions') then calls setQuery with no cancellation flag, unlike useReport.ts which guards with didCancel. Two quick changes (sort header, then filter) can resolve out of order, so the list query may belong to the older inputs while the calendar grid (useReport 'calendar') shows the newer ones. Errors are only console.error'd (line 220).
+- [hazard, medium] **Custom report with filter changed quickly or after reload shows draft from sessionStorage** — 0/2 steps. Why: CustomReport.tsx:178-189 merges sessionStorage 'report' over the saved report and clears it only when location.pathname differs from the stored 'url'. A reload on the same path keeps the unsaved draft (conditions included), so the report can show draft filters while the saved report in the list is different. The spreadsheet drops conditions with customName (custom-spreadsheet.ts:115), so such a condition is displayed in the filter bar but not applied.
+- [hazard, low] **Calendar and Summary silently show unfiltered totals when filter conversion fails** — 0/1 steps. Why: calendar-spreadsheet.ts:47-50 and summary-spreadsheet.ts:38-40 catch a failed send('make-filters-from-conditions'), log to console and continue with empty filters, so the report renders totals for ALL transactions in range with no error. The Summary divisor path instead returns zeros on the same failure (summary-spreadsheet.ts:282-288), so numerator and divisor can disagree. Hard to trigger by hand; only plausible with a backend error or malformed condition.
+- [hazard, medium] **'any of' mode / saved-filter badge carried to another account** — 0/3 steps. Why: When the account id changes, componentDidUpdate resets only sort, search and filterConditions (Account.tsx:439-441) and UNSAFE_componentWillReceiveProps resets search/balances (:593-610). filterConditionsOp and filterId (saved-filter state) are never reset there; they are only reset by onClearFilters (:1553) or by deleting the last pill (:1586-1588). applyFilters reads this.state.filterConditionsOp to pick $or vs $and (:1695).
+- [hazard, medium] **Resizing between wide and narrow changes what is filtered** — 0/2 steps. Why: Wide Account keeps user-applied filters/search in component state (Account.tsx:332-334, onSearch :650) while narrow keeps search in the URL (?search=, TransactionSearchInput.tsx:23-60) and filters only from location.state (AllAccountTransactions.tsx:48). NarrowAlternate swaps the component tree on resize (NOTES §1), so state typed in one layout is not read by the other.
+- [hazard, low] **Switch account while a filter is still being applied** — 0/2 steps. Why: applyFilters awaits send('make-filters-from-conditions') and only afterwards reads this.rootQuery and this.state.filterConditionsOp, then sets filterConditions and updateQuery (Account.tsx:1679-1712). If the account id changes during that await, fetchTransactions has already replaced rootQuery (:472-474) and cDU has cleared filterConditions (:440), so the old conditions are applied to the new account's root query.
+- [hazard, medium] **Turning Currency support off permanently clears the default currency** — 0/4 steps. Why: Settings layout has an effect that saves defaultCurrencyCode:'' whenever the currency flag is off and a code exists (components/settings/index.tsx:372-376). It runs on any settings page, including right after the toggle on Experimental, so re-enabling the flag does not bring the old currency back.
+- [hazard, low] **Budget automations stay half-off after disabling goal templates** — 0/4 steps. Why: Disabling goalTemplatesEnabled calls setGoalTemplatesUIPref('false') as a second, separate save (components/settings/Experimental.tsx:178-179), and the nested toggle is rendered only while goalTemplatesEnabled. Each save is non-atomic, so one can fail or lag, and the other tab/budget menus read each flag separately.
+- [hazard, medium] **Dashboard widget or saved report of a report whose flag was turned off** — 0/4 steps. Why: Sankey/forecast/budget-analysis routes disappear when their flag is off (ReportRouter.tsx:36-38 and the conditional Routes) and Overview only renders those widget types when the flag is true (Overview.tsx:900, 954), but the widget row stays in the dashboard. A deep link or a bookmarked /reports/sankey falls to the :dashboardId route.
+- [hazard, low] **Redesigned sidebar toggled while on an account page** — 0/2 steps. Why: Flag newSidebarUI swaps Sidebar for SidebarRedesign and enables account groups (setting description); account-group queries are a separate cache ('server.account-groups') so the first render after toggling may have an empty list.
+- [hazard, medium] **Merge-unused-payees prompt pops up on top of whatever modal is open** — 0/2 steps. Why: The backend 'orphaned-payees' event is pushed with pushModal and no check of the current stack (global-events.ts:33-48), fired after any transaction update that leaves old payees unused (loot-core server/transactions/index.ts:198-203). The event arrives asynchronously, so it can land over a sheet/menu the user opened in the meantime, or twice in a row (no dedupe). MergeUnusedPayeesModal only special-cases an open 'edit-rule' (MergeUnusedPayeesModal.tsx:31).
+- [hazard, medium] **Rule editor opens late after Merge and edit rule, on another screen** — 0/3 steps. Why: 'Merge and edit rule' calls state.close() right away without awaiting (MergeUnusedPayeesModal.tsx:209-210); the async onMergeAndCreateRule then runs send('payees-merge'), send('rule-add-payee-rename'), send('rule-get') and finally replaceModal({edit-rule}) (lines 80-93). Route changes only close modals that are open at that moment (Modals.tsx:119-121), so a navigation during the awaits is not undone and the replaceModal overwrites the whole stack (modalsSlice.ts:844-846).
+- [hazard, low] **Merge prompt renders nothing but stays in the modal stack** — 0/1 steps. Why: MergeUnusedPayeesModal returns null when targetPayeeId is not found in the payees list (MergeUnusedPayeesModal.tsx:98-101), but the entry stays in modals.modalStack. The payees list is a React Query cache that may not yet contain a payee created in the same edit. A non-empty stack makes pushModal silently drop the 'keyboard-shortcuts' modal (modalsSlice.ts:831-840). Its 'payees' snapshot is also taken once from allPayees at mount (line 63-65), so a not-yet-loaded list gives an empty list in the prompt.
+- [hazard, medium] **Cover/Transfer sheet shows the success toast without waiting for the action** — 0/2 steps. Why: The onSubmit callbacks start the budget action with void (not awaited), collapse the sheets and show the undo toast immediately (EnvelopeBudgetSummaryModal.tsx:65-75, 95-105). A failed or slow send gives a success message and closed sheet; options.amount is the value captured when the sheet opened, so a concurrent sync can make the amount stale.
+- [hazard, low] **Close Account dialog decides on a balance/delete flag captured at open time** — 0/3 steps. Why: openAccountCloseModal reads account-properties once and freezes balance and canDelete in the modal options (modalsSlice.ts:772-800); CloseAccountModal uses them for the transfer requirement and the 'will be permanently deleted' wording (CloseAccountModal.tsx:87, 117-127). Another tab/device adding a transaction while the dialog is open changes the truth. The submit has no re-check and 'force close' deletes the account (CloseAccountModal.tsx:103-107).
+- [hazard, medium] **Cleared drill-down filter comes back after reload** — 0/3 steps. Why: Report/budget drill-downs pass filterConditions only in router location.state (budget/index.tsx:130-147). Account.tsx reads them from location.state on every render (Account.tsx:2185-2186) and seeds component state from props in the constructor (Account.tsx:332). Clearing the chips only changes component state (onClearFilters, Account.tsx:1553-1560); history.state still holds the conditions, so reload or Back/Forward to this entry rebuilds the filter. The Titlebar Back button also keys off location.state.goBack (Titlebar.tsx:325).
+- [hazard, medium] **Undo returns to the drill-down page without its filter** — 0/2 steps. Why: The undo snapshot stores only href (pathname+search) via undo.setUndoState('url', href) (FinancesApp.tsx:92-97). Undo then calls window.__navigate(tagged.url) with no state (global-events.ts:143-147). A page that depends on location.state (drill-down filterConditions, goBack, focusTransactionId, selectedPayee) is restored as the plain URL.
+- [hazard, medium] **Create-rule prefill reappears after Save and Back (duplicate rule)** — 0/3 steps. Why: Mobile payee swipe 'Create rule' navigates to /rules/new with router state rule.conditions (payee is X). MobileRuleEditPage spreads location.state.rule over the defaults on every render (MobileRuleEditPage.tsx:80-95), and the title keys off it (:150). Save navigates forward to the list (:98-106) instead of replacing, so Back returns to /rules/new with the same state and a fresh form already filled in.
+- [hazard, low] **Narrow drill-down filter has no obvious way out** — 0/2 steps. Why: On narrow, /accounts with filterConditions in state is replaced by a Navigate to /accounts/all keeping that state (AccountsPage.tsx:887-897). AllAccountTransactions derives isFiltered purely from location.state (AllAccountTransactions.tsx:48-49) and the search box keeps state when it rewrites the URL (TransactionSearchInput.tsx:60). The only wide-style way to clear it (filter pills) does not exist in this tree, so only Back leaves.
+- [hazard, medium] **Undo on a toast undoes whatever changed last, not the action the toast describes** — 0/3 steps. Why: showUndoNotification wires the button to the global undo (hooks/useUndo.ts:36-39), which is send('undo') for the most recent undoable change (undo/index.ts:16). The toast lasts 10 s (useUndo.ts:18). An edit made after the toast appeared (a budget cell, a transaction) does not add a toast, so the button now reverts that later edit instead. After the undo, the app also navigates to where that change was made (global-events.ts undo-event handler).
+- [hazard, medium] **Dashboard 'reset' toast keeps an undo link that undoes other work later** — 0/3 steps. Why: onDispatchSucessNotification adds a toast with id 'import', sticky: true and timeout 30000 (reports/Overview.tsx:247-263). Sticky skips the timer (Notifications.tsx:123-125), so the 30 s timeout never applies. The toast is only closed by Ctrl/Cmd+Z while the Overview is mounted (Overview.tsx:236-243). The link calls the global undo (Overview.tsx:258-261), so after the user leaves the dashboard and changes something else, the link reverts that change.
+- [hazard, low] **Closing a toast and getting the same one again can make the new one vanish early** — 0/3 steps. Why: Each toast starts setTimeout(onRemove, ...) on mount and never clears it (Notifications.tsx:118-127). Toasts are keyed and de-duplicated by id (notificationsSlice.ts:65-67), and rejected thunks reuse their action type as id (redux/store.ts:59-71). If the user closes a toast, the same error comes back, and the first toast's timer fires, removeNotification({id}) removes the new toast early and calls the old note.onClose again (Notifications.tsx:412-418).
+- [hazard, low] **'Repair' skipped after another file went through a failed repair** — 0/2 steps. Why: attemptedSyncRepair is a `let` inside listenForSyncEvent (sync-events.ts:91), which App.tsx:186 registers once for the whole session; it is set when Repair is pressed (sync-events.ts:230) and cleared only on a later success/applied event (sync-events.ts:114-116). resetApp clears the toasts (notificationsSlice.ts:96-98) but not this flag. If sync fails again after the repair and the user then switches files, the next file that is out of sync gets 'still out of sync, reset sync' (id reset-sync) and skips the Repair step.
+- [hazard, low] **Toast action that throws leaves the toast spinning** — 0/1 steps. Why: The button handler is `setLoading(true); await button.action(); onRemove(); setLoading(false)` with no try/catch (Notifications.tsx:295-301). If the action rejects (for example send('sync-repair') in sync-events.ts:230-231), onRemove and setLoading(false) never run: the toast stays with a spinner and cannot be pressed again.
+- [hazard, medium] **Running balance toggle and Table columns disagree** — 0/3 steps. Why: The account menu sheet writes show-balances-<id> (AccountMenuModal.tsx:38; read by mobile AccountTransactions.tsx:73 and useAccountPreviewTransactions.ts:82). The desktop register takes the balance column from transaction-table-columns-<id> or the global config whenever one exists and only falls back to show-balances-* when none is saved (useTransactionTableColumns.ts:29-46). Once Table columns has been saved, the legacy toggle no longer affects the desktop register and vice versa.
+- [hazard, medium] **Budget type switched before the pref is saved** — 0/2 steps. Why: onSwitchType calls setBudgetType (a fire-and-forget dispatch of saveSyncedPrefs, useSyncedPref.ts:17-23) and immediately awaits send('reset-budget-cache') (BudgetTypeSettings.tsx:20-27); the two messages are not ordered by the UI, and Redux prefs.synced is merged only after the save returns (prefsSlice.ts:135-147). The budget page re-prewarms on [budgetType, bounds] (budget/index.tsx:81).
+- [hazard, low] **Balance forecast loses "tracking budget" source after a type round trip** — 0/4 steps. Why: BalanceForecast.tsx:140-143 initialises source to 'schedules' unless the budget is currently tracking, and the effect at :165-168 forces it back to 'schedules' whenever the type is envelope; saving the widget then persists the downgraded source. The backend throws for source tracking-budget on envelope files (server/reports forecast).
+- [hazard, medium] **Budget collapse state wiped after a short or cancelled group drag** — 0/2 steps. Why: BudgetCategories snapshots collapsed ids only on the delayed 'start' drag event (BudgetCategories.tsx:178-192) and on 'end' writes onCollapse(savedCollapsed || []) (:193-195), which writes the device pref budget.collapsed. useDrag clears the pending 'start' timeout when drag ends first (useDragDrop.tsx:229-243, 245-250), so a quick drag/click-drag leaves savedCollapsed null (-> expand everything) or holding the snapshot of an earlier drag (-> restores old collapse state, undoing toggles made since). The pref is per budget in localStorage and shared with the mobile budget.
+- [hazard, low] **Legend/labels toggle silently switched off for good when opening a report** — 0/2 steps. Why: CustomReport has an effect that writes reportsViewLegend / reportsViewLabel to false whenever the current mode/graphType disables them (CustomReport.tsx:651-659). It runs on mount with whatever mode/graphType the page has at that moment (saved report data loads later for custom-id), and the prefs are device-wide, not per report. Opening one report with a graph type that disables the legend therefore clears the toggle for every other report on this device.
+- [hazard, low] **Setting Default currency back to None keeps the old currency's number format** — 0/3 steps. Why: handleCurrencyChange writes defaultCurrencyCode, then only if code !== '' overwrites numberFormat, hideFraction, space and symbol position (Currency.tsx:105-116). Choosing None changes just the code, so e.g. JPY's hideFraction=true and dot-comma format stay, and amounts everywhere (useFormat.ts:150-180 reads those prefs directly) remain without decimals while no currency is selected. The flag-off path in Settings clears only defaultCurrencyCode too (settings/index.tsx:373-375).
+- [hazard, low] **'Hide decimal places' unticked has no effect for zero-decimal currencies** — 0/3 steps. Why: When hideFraction is false, useFormat uses activeCurrency.decimalPlaces as the display decimals (useFormat.ts:150-165). A currency with 0 decimals therefore still shows no decimals, while Settings shows the box unticked. Meanwhile the Format section's Number format labels depend only on hideFraction (Format.tsx:65-75), so the settings screen and displayed amounts can disagree. Reports/inputs using the global number format (setNumberFormat in an effect, useFormat.ts:128-133) may use hideFraction differently from the hook.
+- [hazard, medium] **Choosing Dark or Midnight in the titlebar does nothing visible while a custom theme is installed** — 0/2 steps. Why: The titlebar menu only calls `switchTheme(newTheme)` (ThemeSelector.tsx:40-43). The General settings page, by contrast, also clears the installed custom light and dark themes whenever a built-in theme is chosen (Themes.tsx:122-131). With a custom light theme still installed, `ThemeStyle` takes the colors from the custom theme's base theme before the active theme: `getBaseThemeColors(customLightTheme?.baseTheme) ?? getBaseThemeColors(activeTheme ...)` (theme.tsx:116-118), and `CustomThemeStyle` keeps injecting the light theme's CSS for every non-auto theme (customThemes.ts:728-735). So the pref changes (the icon in the titlebar changes) but the palette stays the custom light one.
+- [hazard, medium] **Data directory change reports success even if the new folder was not saved** — 0/3 steps. Why: The confirm dialog optionally moves the files first (ConfirmChangeDocumentDir.tsx:43-47), then calls `setDocumentDirPref(newDirectory)` without awaiting the save (line 50), shows 'successfully changed' (line 56) and closes. The backend only stores the pref when `fs.exists(prefs.documentDir)` is true and otherwise silently skips it (preferences/app.ts:93-95). The client's saveGlobalPrefs thunk merges the new value into Redux whatever the backend did (prefsSlice.ts saveGlobalPrefs), so the settings screen shows the new path while the stored one is unchanged. If 'Move files' was ticked, the budgets have already been moved away from the directory the app will use after restart.
+- [hazard, low] **In-app notifications switched off hides the bell but /notifications still opens** — 0/2 steps. Why: The bell is hidden with `if (!isEnabled) return null` (NotificationsButton.tsx:26) but the route is always mounted (FinancesApp.tsx:426-429) and `NotificationsPage` never reads `isEnabled` from `useNewsFeed()` (NotificationsPage.tsx:22-33). With the feed off, `useQuery` runs with `enabled: false` (useNewsFeed.ts:36), so the page renders the 'no entries' state, or entries that were cached earlier in the session, instead of a 'turned off' message. The page also still calls `markAllSeen` when entries exist, writing the global `lastSeenNewsDate` (NotificationsPage.tsx:43-48).
+- [hazard, high] **Import button can be pressed twice** — 0/1 steps. Why: ButtonWithLoading only draws a spinner; it does not disable the button (component-library Button.tsx:259-300). The import button is disabled only when count === 0 and sets isLoading from loadingState (ImportTransactionsModal.tsx:1397-1405); onImport (:655) starts the mutation without a guard against re-entry, so a double click runs two importTransactions.mutate calls (:785-804).
+- [hazard, medium] **Import spinner never clears after a failed import** — 0/1 steps. Why: onImport sets loadingState to importing (ImportTransactionsModal.tsx:656) but the mutate call passes only onSuccess (:785-804); on failure the mutation hook shows a toast (accounts/mutations.ts:346) while loadingState stays "importing", so the button spins forever and a retry needs reopening the dialog. About 20 prefs were already saved by then (:748-783).
+- [hazard, low] **Bank sync settings written for all six prefs without waiting** — 0/2 steps. Why: saveSettings writes six synced prefs without awaiting (useBankSyncAccountSettings.ts:99-107) and the narrow page navigates immediately (MobileBankSyncAccountEditPage.tsx:54-55); the local state was copied at mount (:31-60), so untouched values overwrite a change made on another device.
+- [hazard, medium] **Renaming a synced budget fails when the sync server is unreachable or no longer set** — 0/1 steps. Why: Renaming saves the `budgetName` metadata pref through `savePrefs` (BudgetName.tsx:92-95, prefsSlice.ts:84-89). For a file that has a `cloudFileId` the backend first posts the new name to the sync server and throws `No sync server set` when none is configured (preferences/app.ts:224-240). The local name is only written after that post succeeds (preferences/app.ts:242), and the Redux copy is merged only after `send` resolves (prefsSlice.ts:87-88). The editor, however, has already closed (`setEditing(false)`, BudgetName.tsx:95), so the user sees the old name come back and only the generic rejected-action toast explains why. A budget keeps its `cloudFileId` after 'Don't use a server' / 'Stop using a server', so offline-only users hit this too. Also, the untrimmed text is saved (the check at line 93 trims only for the empty test).
+- [hazard, low] **Create new file / Try the demo ignores every click after one failed attempt** — 0/2 steps. Why: `onCreate` sets `creating` to true and never sets it back (BudgetFileSelection.tsx:574, 583-586). The only reset is the component unmounting when a budget opens. If `createBudget` rejects (disk full, storage migration error), the thunk shows an error toast but the screen keeps `creating === true`, so later clicks on Create new file, Create test file, Start budgeting or Try the demo return immediately without any feedback.
+- [hazard, low] **User Access page opened for a file that was never uploaded asks the server about an undefined file** — 0/2 steps. Why: The route is mounted whenever multi-user is enabled and the user is an admin/owner (FinancesApp.tsx:567-580), with no check that the open budget has a `cloudFileId`. `UserAccessContent` reads `cloudFileId` from metadata prefs (UserAccess.tsx:42) and calls `send('access-get-available-users', cloudFileId as string)` unconditionally (UserAccess.tsx:68-69), so for a local-only file it sends `undefined`. The error branch shows a sticky 'Error getting available users' notification (UserAccess.tsx:72-83) and the table stays empty.
+- … and 142 more
+
+## Actions that change something nobody has then looked at
+
+- Monte Carlo Analysis (editable page title) on Monte Carlo report changes `server.dashboard`; then look at Monte Carlo report or Reports dashboard or Net Worth report (or 23 others)
+- Save widget on Monte Carlo report changes `server.dashboard`; then look at Monte Carlo report or Reports dashboard or Net Worth report (or 23 others)
+- Monte Carlo Analysis (editable page title) on Monte Carlo report changes `server.dashboard`; then look at Monte Carlo report or Reports dashboard or Net Worth report (or 23 others)
+- Save widget on Monte Carlo report changes `server.dashboard`; then look at Monte Carlo report or Reports dashboard or Net Worth report (or 23 others)
+- Text card: Left / Center / Right on Reports dashboard changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Net Worth report (or 23 others)
+- Edit content on Reports dashboard changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Net Worth report (or 23 others)
+- Rename card name (name editor) on Reports dashboard changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Net Worth report (or 23 others)
+- Save widget on Net Worth report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Edit Net Worth title on Net Worth report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Crossover Point report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Edit Crossover Point title on Crossover Point report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Age of Money report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Cash Flow report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Edit Cash Flow title on Cash Flow report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Calendar report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Edit Calendar title on Calendar report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Formula report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Edit Formula title on Formula report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Budget Analysis report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Balance forecast report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Sankey (editable page title) on Sankey report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Sankey report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Sankey (editable page title) on Sankey report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Sankey report changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Formula editor on Formula editor (CodeMirror) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 24 others)
+- Create on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Import on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- trash icon on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Live on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Date range on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Filter on Query Definitions (formula report) changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Add on Custom report toolbar, sidebar and save menu changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Yes on Custom report toolbar, sidebar and save menu changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Dashboard name on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Reorder \d*.* on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Add new dashboard on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Cash flow graph on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Net worth graph on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Crossover point on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Age of Money on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Spending analysis on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Budget analysis on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Balance forecast on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Monte Carlo analysis on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Text widget on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Summary card on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Calendar card on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Formula card on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Sankey card on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Saved custom report in menu on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Reset to default on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Import on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Delete dashboard on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Drag or resize widget on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Remove on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Card name on Reports dashboard header and toolbar changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Dashboard page on Copy widget to dashboard changes `server.dashboard`; then look at Monte Carlo report or Monte Carlo report or Reports dashboard (or 23 others)
+- Save widget on Monte Carlo report changes `notifications`; then look at Toast notifications or Tour offer notification or Undo / Redo toast button
+- Save widget on Monte Carlo report changes `notifications`; then look at Toast notifications or Tour offer notification or Undo / Redo toast button
+- Save widget on Net Worth report changes `notifications`; then look at Toast notifications or Tour offer notification or Undo / Redo toast button
+- … and 1491 more
+
+## Screen variants nobody has ticked
+
+- Monte Carlo report: wide
+- Monte Carlo report: narrow
+- Monte Carlo report: loading
+- Monte Carlo report: Chart
+- Monte Carlo report: Cashflow
+- Monte Carlo report: Pots
+- Monte Carlo report: Runs
+- Monte Carlo report: run detail
+- Monte Carlo report: success rate green/yellow/red
+- Monte Carlo report: no failures
+- Monte Carlo report: with failures
+- Monte Carlo report: widget loading
+- Monte Carlo report: saved widget
+- Monte Carlo report: saved report
+- Monte Carlo report: wide
+- Monte Carlo report: narrow
+- Monte Carlo report: loading
+- Monte Carlo report: Chart
+- Monte Carlo report: Cashflow
+- Monte Carlo report: Pots
+- Monte Carlo report: Runs
+- Monte Carlo report: run detail
+- Monte Carlo report: success rate green/yellow/red
+- Monte Carlo report: no failures
+- Monte Carlo report: with failures
+- Monte Carlo report: no widget (unsaved, no Save button)
+- Monte Carlo report: new/unsaved
+- Monte Carlo report: saved (/monte-carlo/:id)
+- Reports dashboard: loading dashboards
+- Reports dashboard: with dashboard
+- Reports dashboard: Dashboard not found (unknown dashboardId, e.g. report route behind an off feature flag)
+- Reports dashboard: loading (Loading reports...)
+- Reports dashboard: importing (Import is running...)
+- Reports dashboard: view mode
+- Reports dashboard: edit mode (wide only)
+- Reports dashboard: narrow (header with dashboard selector only; no editing)
+- Reports dashboard: widget failed to load
+- Reports dashboard: wide
+- Reports dashboard: narrow
+- Reports dashboard: error
+- Net Worth report: new/unsaved
+- Net Worth report: saved (/net-worth/:id)
+- Net Worth report: loading (renders nothing until months and data load)
+- Net Worth report: with data
+- Net Worth report: trend mode
+- Net Worth report: stacked mode
+- Net Worth report: saved report
+- Net Worth report: loading (renders nothing until months and data load)
+- Net Worth report: with data
+- Net Worth report: trend mode
+- Net Worth report: stacked mode
+- Crossover Point report: new/unsaved
+- Crossover Point report: saved (/crossover/:id)
+- Crossover Point report: loading
+- Crossover Point report: with data
+- Crossover Point report: custom growth on
+- Crossover Point report: narrow (no side panel: settings only from saved widget)
+- Crossover Point report: saved report
+- Crossover Point report: loading
+- Crossover Point report: with data
+- … and 451 more
+
+## Screens in the code that nobody has reached
+
+- Monte Carlo report (/reports/monte-carlo/:id)
+- Monte Carlo report (/reports/monte-carlo)
+- Net Worth report (/reports/net-worth)
+- Net Worth report (/reports/net-worth/:id)
+- Crossover Point report (/reports/crossover)
+- Crossover Point report (/reports/crossover/:id)
+- Age of money report (/reports/age-of-money)
+- Age of Money report (/reports/age-of-money/:id)
+- Cash Flow report (/reports/cash-flow)
+- Cash Flow report (/reports/cash-flow/:id)
+- Custom report (/reports/custom)
+- Custom report (/reports/custom/:id)
+- Monthly Spending report (/reports/spending)
+- Monthly Spending report (/reports/spending/:id)
+- Summary report (/reports/summary)
+- Summary report (/reports/summary/:id)
+- Calendar report (/reports/calendar)
+- Calendar report (/reports/calendar/:id)
+- Formula report (/reports/formula)
+- Formula report (/reports/formula/:id)
+- Budget analysis report (/reports/budget-analysis)
+- Budget Analysis report (/reports/budget-analysis/:id)
+- Balance forecast report (/reports/forecast)
+- Balance forecast report (/reports/forecast/:id)
+- Sankey report (/reports/sankey)
+- Sankey report (/reports/sankey/:id)
+- Bank sync (under settings) (/settings/bank-sync)
+- Edit bank sync account (/bank-sync/account/:id/edit)
+- Category (/categories/:id)
+- Payees (in Settings) (/settings/payees)
+- Edit payee (/payees/:id)
+- Rules (in Settings) (/settings/rules)
+- Edit rule (/rules/:id)
+- Edit schedule (/schedules/:id)
+- Tags (in Settings) (/settings/tags)
+- Edit tag (/tags/:id)
+- Edit transaction (/transactions/:id)
+- New transaction (mobile) (/transactions/new)
+- User Directory (/user-directory)
+- User Access (/user-access)
+- Payees (/payees)
+- Settings (/settings)
+- Advanced settings (/settings/advanced)
+- Experimental settings (/settings/experimental)
+- Tags (/tags)
+- Change server password (/change-password)
+- Sign in (/login)
+- Set server password (bootstrap) (/bootstrap)
+- Server error (/error)
+- OpenID callback (/openid-cb)
+- User directory (logged out) (/userdirectory)
+- GoCardless link (/gocardless/link)
+- Schedules (in Settings) (/settings/schedules)
+- Rules (/rules)
+- Bank sync (/bank-sync)
+- Enable Banking authorization callback (/enablebanking/auth_callback)
+
+## Touch points in the code that no tester has used
+
+- Monte Carlo Analysis card on Reports dashboard — Dashboard card (MonteCarloCard): shows success rate and percentile band chart for the saved widget; clicking opens the report. Runs the simulation in a react-query (key monte-carlo-card)
+- Calendar on Reports dashboard — Dashboard card; clicking it (not in edit mode, not while renaming) navigates with state {goBack:true}. Clicking a month name or day inside the card instead navigates to /reports/calendar/:id?month=YYYY-MM or ?day=YYYY-MM-DD. Card name is the widget name (editable via right-click Rename)
+- Month name (calendar card) on Reports dashboard — Month title inside the Calendar card; navigate('/reports/calendar/<widgetId>?month=YYYY-MM') which the report page turns into a month date filter
+- Day cell (calendar card) on Reports dashboard — Day in the Calendar card graph; navigate('/reports/calendar/<widgetId>?day=YYYY-MM-DD') (empty area: no query)
+- Cash Flow on Reports dashboard — Dashboard card; clicking it (not in edit mode, not while renaming) navigates with state {goBack:true}.  Card name is the widget name (editable via right-click Rename)
+- Age of Money (card) on Reports dashboard — Age of Money dashboard card (title editable via rename): clicking the card navigates to /reports/age-of-money/<widgetId>; disabled while renaming. Card shows current age in days, trend and graph.
+- Balance Forecast (card) on Reports dashboard — Balance Forecast card: clicking navigates to /reports/forecast/<widgetId>. Fetches the forecast for the widget meta; shows ending and lowest balance.
+- Budget Analysis (card) on Reports dashboard — Budget Analysis card: clicking navigates to /reports/budget-analysis/<widgetId>. Shows latest interval balance and a graph.
+- Monthly Spending card on Reports dashboard — Dashboard card (SpendingCard): spending graph and difference vs comparison; clicking opens the report
+- Net Worth on Reports dashboard — Dashboard card; clicking it (not in edit mode, not while renaming) navigates with state {goBack:true}.  Card name is the widget name (editable via right-click Rename)
+- Formula on Reports dashboard — Dashboard card; clicking it (not in edit mode, not while renaming) navigates with state {goBack:true}.  Card name is the widget name (editable via right-click Rename)
+- Custom report card on Reports dashboard — Dashboard card for a saved custom report (name is the report name); click navigates to /reports/custom/<reportId>. If the report was deleted the card shows "This custom report has been deleted." and is not clickable
+- Text card: Left / Center / Right on Reports dashboard — Right-click (or card menu) items under "Text position:" set meta.text_align via onMetaChange (dashboard-update-widget)
+- Edit content on Reports dashboard — Context-menu item turning the text card into a textarea; on blur saves the markdown content via onMetaChange (dashboard-update-widget)
+- Rename card name (name editor) on Reports dashboard — Card name input in Net Worth / Formula / Calendar / Cash Flow / Crossover / custom report cards: onChange saves the new name in widget meta (dashboard-update-widget; custom report card uses report/update and shows an error toast on failure)
+- Today on Budget — Month picker calendar icon (title 'Today'): sets the first displayed month to the current month (setStartMonthPref) and prewarms spreadsheet cache via send('envelope-budget-month' | 'tracking-budget-month')
+- Previous month on Budget — Month picker left chevron: moves the displayed months back one month (clamped to budget bounds)
+- Next month on Budget — Month picker right chevron: moves the displayed months forward one month (clamped to budget bounds)
+- Month picker month on Budget — Clicking a month cell in the picker strip makes it the first displayed month (clamped to bounds, prewarms cache)
+- Left arrow key on Budget — Hotkey 'left' (scope app): shows the previous month
+- Right arrow key on Budget — Hotkey 'right' (scope app): shows the next month
+- 0 key on Budget — Hotkey '0': jumps back to the current month (centered for envelope, current month second-to-last for tracking)
+- Shift+T key on Budget — Hotkey 'shift+t': overwrites the first displayed month's budget with goal templates: send('budget/overwrite-goal-template', {month})
+- Expand on Budget — Arrow button at the left of the totals header (label cycles Expand / Fully Expand / Collapse): cycles the category-name column width through 3 sizes (global pref categoryExpandedState)
+- Toggle hidden categories on Budget — Flips the device pref budget.showHiddenCategories so hidden categories and groups show or hide (dimmed when shown)
+- Expand all on Budget — Sets device pref budget.collapsed to [] so every category group is expanded
+- Collapse all on Budget — Sets device pref budget.collapsed to every group id so all groups are collapsed
+- Add group on Budget — Button in the Income header row: inserts a blank editable group row at the end of the expense groups (local state only until a name is typed)
+- New group name on Budget — Typing a name and pressing Enter/blurring saves the new group via send('category-group-create'); an empty name just removes the blank row
+- New category name on Budget — Typing a name and pressing Enter/blurring saves a new category in that group via send('category-create'); the client first rejects a same-name (case-insensitive) category in the group with a notification; empty name cancels
+- Add category on Budget — Plus icon on a group row (appears on hover; tooltip 'Add category'): expands the group and shows a blank category row to type into
+- Category group row on Budget — Clicking a group name row toggles the group collapsed/expanded (device pref budget.collapsed); dragging a group row onto another reorders groups via send('category-group-move'); dragging a category onto a collapsed group expands it after a long hover and moves the category into the group
+- Category name on Budget — Category name cell: clicking it turns it into an input (or Rename); saving a changed name calls send('category-update'); dragging a category row reorders or moves it between groups via send('category-move'); a same-name category in the group is rejected with a notification
+- Category menu on Budget — Chevron-down button next to a category name or group name (hover only): opens a context menu at the button. Right-click on the name does the same
+- Sort A to Z on Budget — Group context menu item: send('categories-sort', {groupId, direction: 'asc'}) reorders the group's categories alphabetically
+- Sort Z to A on Budget — Group context menu item: send('categories-sort', {groupId, direction: 'desc'}) reorders the group's categories reverse-alphabetically
+- Overwrite with templates on Budget — Group context menu item: send('budget/apply-multiple-templates') on the group's non-hidden categories for the first displayed month (overwrites budgeted amounts with goal templates)
+- Category automation on Budget — UNCLEAR: CategoryAutomationButton (goals/CategoryAutomationButton, not read in this unit) shown beside a category name; presumably opens the budget automation editor
+- Scheduled transaction indicator on Budget — Calendar/sync icon beside a category's Spent value when a schedule matches: navigates to /accounts/<schedule account> or /accounts
+- End of month cleanup on Budget — Month menu: send('budget/cleanup-goal-template',{month}) runs end-of-month cleanup templates; undo toast
+- To Budget on Budget — Click (or right-click) the large To Budget / Overbudgeted amount in the month summary: opens a popover menu of actions that depend on the amount. Hovering shows the totals tooltip
+- Move to a category on Budget — To Budget menu: switches the popover to a transfer form (amount + category)
+- Hold for next month on Budget — To Budget menu: opens the Hold form, and also sends 'reset-income-carryover' -> send('budget/reset-income-carryover',{month}) (turns off auto hold on income categories for the month)
+- Cover from a category on Budget — To Budget menu: switches the popover to a cover form (amount + category)
+- Disable current auto hold on Budget — To Budget menu: send('budget/reset-income-carryover',{month}) turns off auto hold for the month's income categories
+- Reset next month's buffer on Budget — To Budget menu: send('budget/reset-hold',{month}) clears the manual hold for next month
+- No actions available on Budget — Disabled placeholder item in the To Budget menu when nothing applies
+- Hold (Hold this amount) on Budget — Hold form submit: send('budget/hold-for-next-month',{month, amount}); amount prefilled with the current To Budget value (min 0); closes the popover
+- Transfer (To Budget form) on Budget — To Budget transfer form submit: onBudgetAction 'transfer-available' -> send('budget/transfer-available',{month, amount, category}) moves the amount from To Budget into the chosen category; does nothing if no category or amount <= 0; closes the popover
+- Transfer (Cover To Budget form) on Budget — Cover form submit when opened from To Budget: send('budget/cover-overbudgeted',{month, category, amount, currencyCode}) takes the amount from the chosen category to fix overbudgeting; closes the popover
+- Budget menu on Budget — Chevron-down in a category month cell (shows on hover; also right-click on the cell): opens the per-category budget popover menu
+- Copy last month's budget (category) on Budget — Category budget menu: send('budget/copy-single-month',{month, category}) sets this category to last month's budgeted amount; undo toast
+- Copy last month's budget (group) on Budget — Group budget menu: onBudgetAction 'copy-group-last' -> send('budget/copy-group-previous-month',{month, group}); undo notification with the group name (via the hook)
+- Set to 3 / 6 month or yearly average (group) on Budget — Group budget menu: sets every category in the group to its 3/6/12 month average -> send('budget/set-group-n-month-avg',{month, N, group}); undo notification
+- Overwrite with template (group) on Budget — Group budget menu: onBudgetAction 'apply-multiple-templates' for the group's non-hidden categories -> send('budget/apply-multiple-templates',{month, categoryIds}); undo notification
+- Transfer to another category on Budget — Balance menu: switches the popover to a transfer form for this category (amount prefilled with its balance, destination can include To Budget)
+- Cover overspending on Budget — Balance menu: switches the popover to a cover form (amount prefilled with the overspent amount, source can include To Budget)
+- Fund goal from To Budget on Budget — Balance menu: onBudgetAction 'transfer-available' -> send('budget/transfer-available',{month, amount: min(goal - budgeted, To Budget), category}); closes the popover
+- Transfer (Category transfer form) on Budget — Balance transfer form submit: onBudgetAction 'transfer-category' -> send('budget/transfer-category',{month, amount, from, to, currencyCode}); skipped if no destination or amount <= 0
+- Transfer (Cover overspending form) on Budget — Cover form submit: onBudgetAction 'cover-overspending' -> send('budget/cover-overspending',{month, to, from, amount, currencyCode}); skipped if no source or zero amount; the popover closes either way
+- … and 1411 more

@@ -15,6 +15,8 @@ import { hash } from '../core/hash.js';
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', '.next', '.nuxt', '.svelte-kit', 'coverage', 'vendor', 'target', '__pycache__', '.venv', 'venv', '.tapgraph', '.idea', '.vscode', 'tmp', 'logs', 'public/build']);
 // Tests are not app code, but they describe journeys; they are listed for the cross-cutting pass, not read unit by unit.
 const TEST_DIRS = new Set(['__tests__', '__mocks__', '__checks__', 'tests', 'test', 'e2e', 'playwright', 'cypress', 'spec', 'specs', 'fixtures', '.storybook', 'storybook', 'stories', 'mocks']);
+// Generated icon components are thousands of lines of SVG path data with no behaviour.
+const ASSET_DIRS = new Set(['icons', 'icon', 'svg', 'svgs', 'illustrations', 'assets', 'locales', 'locale', 'i18n', 'translations']);
 const TEST_FILE = /\.(test|spec|e2e|stories|check|mock)\.[a-z]+$|\.d\.ts$|\.min\./;
 const UI_EXT = new Set(['.jsx', '.tsx', '.vue', '.svelte', '.html', '.erb', '.blade.php', '.dart', '.swift']);
 const SERVER_FILE = /controller|\.module\.|\.service\.|\.resolver\.|(^|[\\/])(api|server|backend|trpc|prisma|migrations?)([\\/]|$)/i;
@@ -63,6 +65,7 @@ export function scan(root, opts = {}) {
       if (st.isDirectory()) {
         if (SKIP_DIRS.has(name) || name.startsWith('.')) continue;
         if (TEST_DIRS.has(name)) { tests.push(rel + sep); continue; }
+        if (ASSET_DIRS.has(name)) { dataFiles.push({ rel: rel + sep, loc: 0 }); continue; }
         walk(full); continue;
       }
       if (name === 'package.json') {

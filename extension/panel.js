@@ -16,8 +16,10 @@ let lastAdvice = null;
 let tl = { steps: [], startUrl: '' };
 let showAllSteps = false;
 let saved = null; // a path opened from a trace file: { name, tl }
-/** @type {null | {total:number, at:number, wait?:string, stopped?:string, go?:() => void, cancel?:boolean}} */
+/** @type {null | {total:number, at:number, wait?:string, stopped?:string, skipped?:string, go?:() => void, cancel?:boolean}} */
 let replay = null;
+let openVariants = false; // the long list of screen situations stays open across refreshes once the tester opens it
+const chips = (list) => list.map((v) => `<button type="button" class="chip${v.seen ? ' on' : ''}" data-variant="${esc(v.variant)}" data-screen="${esc(v.screen)}"${v.seen ? ' disabled' : ''}>${v.seen ? '✓ ' : ''}${esc(v.variant)}</button>`).join('');
 
 async function loadStore() {
   store = { ...store, ...(await chrome.storage.local.get(['map', 'model', 'settings', 'session', 'prefs'])) };
@@ -45,7 +47,7 @@ function render(a, session) {
 
   const H = [];
   if (replay) {
-    H.push(`<section class="agent"><h2>Returning to an earlier point · step ${replay.at}/${replay.total}</h2>${replay.wait ? `<p><strong>Your turn:</strong> ${esc(replay.wait)} What you type is never recorded, so I cannot do this part.</p><div class="row"><button id="replay-go" class="primary" type="button">Continue</button><button id="replay-stop" type="button">Stop</button></div>` : replay.stopped ? `<p>${esc(replay.stopped)}</p><div class="row"><button id="replay-stop" type="button">Close</button></div>` : '<p class="muted">Pressing your recorded steps again…</p><div class="row"><button id="replay-stop" type="button">Stop</button></div>'}</section>`);
+    H.push(`<section class="agent"><h2>Returning to an earlier point · step ${replay.at}/${replay.total}</h2>${replay.wait ? `<p><strong>Your turn:</strong> ${esc(replay.wait)} What you type is never recorded, so I cannot do this part.</p><div class="row"><button id="replay-go" class="primary" type="button">Continue</button><button id="replay-stop" type="button">Stop</button></div>` : replay.stopped ? `<p>${esc(replay.stopped)}</p><div class="row"><button id="replay-stop" type="button">Close</button></div>` : `<p class="muted">Pressing your recorded steps again…${replay.skipped ? ' ' + esc(replay.skipped) : ''}</p>` + '<div class="row"><button id="replay-stop" type="button">Stop</button></div>'}</section>`);
   }
   for (const f of a.findings) {
     H.push(`<section class="alert"><h2>Something went wrong</h2><h3>${esc(f.title)}</h3><p class="muted">${esc(f.detail)}</p><ol>${f.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol><div class="row" style="margin-top:8px"><button data-copy="${esc(JSON.stringify(f))}" type="button">Copy bug report</button></div></section>`);
@@ -55,11 +57,11 @@ function render(a, session) {
 
   const badge = !store.map ? '' : a.screen.known ? (a.screen.testedBefore ? '<span class="pill ok">tested before</span>' : '<span class="pill new">no tester has been here</span>') : '<span class="pill new">new to the map</span>';
   const inModel = a.screen.modelLoaded && !a.screen.inModel.length ? '<span class="pill seq">not in the code model</span>' : '';
-  H.push(`<section><h2>You are on</h2><h3>${esc(a.screen.label)}</h3><p>${badge}${inModel}<span class="muted">${esc(a.screen.route)}</span></p>${a.screen.variants.length ? `<p class="muted" style="margin-top:8px">Which situation is this? Tick it once you have looked at it.</p><p>${a.screen.variants.map((v) => `<button type="button" class="chip${v.seen ? ' on' : ''}" data-variant="${esc(v.variant)}" data-screen="${esc(v.screen)}"${v.seen ? ' disabled' : ''}>${v.seen ? '✓ ' : ''}${esc(v.variant)}</button>`).join('')}</p>` : ''}${a.screen.blocker ? `<p><span class="pill seq">covered</span>Something is on top of most of this page (${esc(a.screen.blocker)}). Touch points under it are not listed.</p>` : ''}${a.lastAction ? `<p class="muted">Last: ${esc(a.lastAction.label)} → ${esc(a.lastAction.to)}${a.lastAction.requests.length ? ' · ' + esc(a.lastAction.requests.join(', ')) : ''}</p>` : ''}</section>`);
+  H.push(`<section><h2>You are on</h2><h3>${esc(a.screen.label)}</h3><p>${badge}${inModel}<span class="muted">${esc(a.screen.route)}</span></p>${a.screen.variants.length ? `<p class="muted" style="margin-top:8px">Which situation is this? Tick it once you have looked at it.</p><p>${chips(a.screen.variants.slice(0, 6))}</p>${a.screen.variants.length > 6 ? `<details${openVariants ? ' open' : ''} id="more-variants"><summary class="muted">${a.screen.variants.length - 6} more situations (${a.screen.variants.filter((v) => v.seen).length}/${a.screen.variants.length} ticked)</summary><p>${chips(a.screen.variants.slice(6))}</p></details>` : ''}` : ''}${a.screen.blocker ? `<p><span class="pill seq">covered</span>Something is on top of most of this page (${esc(a.screen.blocker)}). Touch points under it are not listed.</p>` : ''}${a.lastAction ? `<p class="muted">Last: ${esc(a.lastAction.label)} → ${esc(a.lastAction.to)}${a.lastAction.requests.length ? ' · ' + esc(a.lastAction.requests.join(', ')) : ''}</p>` : ''}</section>`);
 
   const active = a.sequences.filter((q) => q.status === 'in-progress');
   const startable = a.sequences.filter((q) => q.status === 'open' && q.next && q.next.here).slice(0, 4);
-  const seqCard = (q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : q.kind === 'effect' ? 'CHECK THE EFFECT' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.done}/${q.total}</span><div class="bar"><i style="width:${Math.round(q.done / q.total * 100)}%"></i></div>${q.next ? `<p>Next: ${q.next.touch ? `press <strong>${esc(q.next.touch)}</strong> on ${esc(q.next.screen)}` : `get to <strong>${esc(q.next.screen)}</strong> (for example with browser Back)`}</p>` : ''}${q.why ? `<span class="does">Why: ${esc(q.why)}</span>` : ''}${q.watch ? `<span class="does">Watch for: ${esc(q.watch)}</span>` : ''}</li>`;
+  const seqCard = (q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : q.kind === 'effect' ? 'CHECK THE EFFECT' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.done}/${q.total}</span><div class="bar"><i style="width:${Math.round(q.done / q.total * 100)}%"></i></div>${q.kind === 'effect' ? `<p>Next: open <strong>${esc(q.next.screen)}</strong> and check it shows the change</p>` : q.next ? `<p>Next: ${q.next.touch ? `press <strong>${esc(q.next.touch)}</strong> on ${esc(q.next.screen)}` : `get to <strong>${esc(q.next.screen)}</strong> (for example with browser Back)`}</p>` : ''}${q.why ? `<span class="does">Why: ${esc(q.why)}</span>` : ''}${q.watch ? `<span class="does">Watch for: ${esc(q.watch)}</span>` : ''}</li>`;
   if (active.length) H.push(`<section class="seq"><h2>You are in the middle of</h2><ul>${active.slice(0, 6).map(seqCard).join('')}</ul>${active.length > 6 ? `<details><summary class="muted">${active.length - 6} more</summary><ul>${active.slice(6).map(seqCard).join('')}</ul></details>` : ''}</section>`);
   if (startable.length) H.push(`<section><h2>You could start from here</h2><ul>${startable.map(seqCard).join('')}</ul></section>`);
 
@@ -181,6 +183,7 @@ $('main').addEventListener('click', (e) => {
     navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copied'; }, () => { copy.textContent = 'Copy failed'; });
   }
   if (e.target.id === 'marks') { showMarks = !showMarks; render(lastAdvice, store.session); }
+  if (e.target.closest && e.target.closest('#more-variants > summary')) openVariants = !openVariants;
   if (e.target.id === 'all-steps') { showAllSteps = true; render(lastAdvice, store.session); }
   const say = (btn, text) => navigator.clipboard.writeText(text).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = 'Copy failed'; });
   if (e.target.id === 'copy-all') say(e.target, stepsText(tl));
@@ -210,9 +213,20 @@ async function returnTo(index, from) {
   await send({ type: 'navigate', url: startUrl });
   await nextSnapshot(6000);
   await pause(300);
-  for (const s of plan) {
+  // An app that remembers (still signed in, the record already exists) does not start where the recording
+  // started. If a step cannot be pressed but the app is already where a later step led, carry on from there.
+  const skipTo = async (i) => {
+    await refresh();
+    const here = lastAdvice && lastAdvice.screen ? lastAdvice.screen : null;
+    // the same screen, or the same address with no dialog open (a welcome banner the first time does not matter)
+    const same = (to) => !!to && (to.id === here.id || (to.route === here.route && !to.dialog && !here.dialog));
+    for (let j = plan.length - 2; j >= i && here; j--) if (same(plan[j].to)) return j;
+    return -1;
+  };
+  for (let i = 0; i < plan.length; i++) {
+    const s = plan[i];
     if (run.cancel) return;
-    run.at++;
+    run.at = i + 1;
     if (s.type === 'input' || s.type === 'change' || s.type === 'fill') {
       if (s.el) send({ type: 'highlight', items: [{ role: s.el.role, name: s.el.name, struct: s.el.struct, color: '#3550c8' }] });
       run.wait = `fill in “${s.label}” in the page as you did before, then press Continue.`;
@@ -227,12 +241,22 @@ async function returnTo(index, from) {
     if (s.type === 'back') await send({ type: 'back' });
     else {
       const res = await send({ type: 'act', el: s.el });
-      if (!res || !res.ok) { run.stopped = `Stopped at step ${s.n}: “${s.label}” is not on the screen this time. The app is not in the same situation as before, which is itself worth noting.`; show(); return; }
+      if (!res || !res.ok) {
+        const j = await skipTo(i);
+        if (replay !== run) return;
+        if (j < 0) { run.stopped = `Stopped at step ${s.n}: “${s.label}” is not on the screen this time. The app is not in the same situation as before, which is itself worth noting.`; show(); return; }
+        run.skipped = `Steps ${s.n}–${plan[j].n} were not needed: the app was already on ${plan[j].to.label}.`.replace(/Steps (\d+)–\1 were/, 'Step $1 was');
+        i = j; show();
+        continue;
+      }
     }
     await nextSnapshot(1500);
     await pause(350);
   }
-  if (replay === run) { replay = null; await refresh(); }
+  if (replay === run) {
+    if (run.skipped) { run.stopped = `You are back at step ${plan[plan.length - 1].n}. ${run.skipped} Data made earlier (records, settings) is still there, so the situation may differ from the first time.`; show(); await refresh(); return; }
+    replay = null; await refresh();
+  }
 }
 
 chrome.storage.onChanged.addListener((changes) => {

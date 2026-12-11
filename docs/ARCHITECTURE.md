@@ -40,7 +40,7 @@ It reports facts only. It has no notion of "state".
     { "t": "request", "method": "POST", "url": "...", "status": 201 },
     { "t": "error", "message": "..." },
     { "t": "dialog", "message": "alert: ..." },
-    { "t": "reset" }                      // crawler started a fresh session
+    { "t": "reset" }                      // a fresh start: the crawler began a new session, or the tester pressed Return here
   ] }
 ```
 
@@ -99,7 +99,11 @@ Format and matching rules: `docs/EXPECTED-MODEL.md`.
 
 - `tapgraph code-scan` is deterministic and knows nothing about the app: it counts, lists route-looking lines, sets tests and data files aside, and cuts the codebase into units of at most about 4,000 lines (big directories split, small neighbours merged), typed `screens` / `ui` / `logic` / `server` and ordered in that order. Unit ids are stable and each unit carries a content hash, so a re-scan re-queues exactly what changed. Every route gets one agreed screen id. The queue lives under `.tapgraph/setup/`.
 - The cross-cutting pass is planned by `tapgraph setup next` once all units are read: one item for journeys, one per piece of shared state (its writers and readers).
-- Shared `components` are spread onto the screens that use them at merge. Scenarios are counted plainly and per role; screen variants are ticked by testers (`variant` events in the trace).
+- `indexModel` turns the model into **owners**: each screen and each shared component owns its touch points, and a component's control counts once however many screens show it. A modal is a component with a `dialog` title. A control listed both by a screen and by a component on that screen is the component's.
+- Matching a recorded action to the model (`touched`) picks the best-fitting name on that screen and in that dialog, never several loose ones. Steps of journeys and hazards resolve to model touch points first (`resolveStep`) and inherit their pattern and dialog.
+- Cause → effect scenarios are planned by `effectPlan` under the each-choice rule; `effectCoverage` arms a cause when its action is pressed and completes it when the tester next arrives at a place that shows the state.
+- `lintModel` lists what is valid but makes counts unreliable (`tapgraph model check`).
+- Scenarios are counted plainly and per role; screen variants are ticked by testers (`variant` events in the trace). Typed fields are kept per walk (`walk.typed`, labels only) so that forms count.
 - An agent follows `agent/SETUP.md`: orientation notes, then one part file per unit (screens and touch points), a deterministic merge, then a cross-cutting pass that derives journeys and hazards from who writes and who reads each piece of state.
 - `compareExpected(graphs, model)` reports screens/touch points/journeys/hazards as seen and tested or not, plus runtime screens the model does not know.
 

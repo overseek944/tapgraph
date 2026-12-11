@@ -23,7 +23,8 @@ The scanner sets test files and big data files aside, sorts the units so that **
 
 Read `.tapgraph/setup/inventory.json`. Before any unit work, find and read these, wherever they live, and write `.tapgraph/setup/NOTES.md` (max 2 pages). Every later pass, by you or by another agent, starts by reading NOTES.md:
 
-1. **Routing**: where routes are declared, nested layouts, guards (auth, role, feature flag), how params are written.
+1. **Routing**: where routes are declared, nested layouts, guards (auth, role, feature flag), how params are written. Then write the **canonical screen table** into NOTES.md: one line per real screen, `id — full absolute route — file`. Start from `npx tapgraph setup screens`, but the scanner only sees route strings: for nested routes it reports relative paths and may give several things the same id (four different `/`). Fix that here, once: full routes, unique ids, redirects marked as not screens. Everyone after you uses this table, not the scanner's raw ids.
+   **Modals and dialogs** are usually not routes. Decide how they open (a store, a stack, local state) and list the important ones with the title a user sees.
 2. **Client state**: stores, contexts, caches, query clients, anything in `localStorage`/`sessionStorage`/cookies/URL. Give each piece a short **state id** (`cart.lines`, `auth.user`, `filters.orders`) and list them in NOTES.md. Server data counts too: name it by resource (`server.orders`).
 3. **Server access**: the API client, how requests are made, how errors reach the user (or are swallowed).
 4. **Roles and flags**: which exist, where they are checked. Use the same role names everywhere; testers will pick from them.
@@ -42,22 +43,29 @@ npx tapgraph setup next           # prints the unit: its kind, files to read, ro
 
 What to write depends on the unit's `kind`:
 
-- **`screens`** (holds route files). For each real screen: `id` (**use the scanner's screen id** from `routeCandidates`; never invent a different one for the same route), `name`, `route` as a URL pattern, `source` (file:line), `guards`, `roles`, `variants` (empty / loading / error / with data / permission-limited: each becomes a scenario the tester ticks), `reads` (state ids it shows). Route files are often thin wrappers: follow the import far enough to list the touch points you can see, and leave the rest to the unit that holds the component. Route candidates that are not screens (redirects, API paths, concrete examples of a parameterised route) go in a top-level `"notScreens": [{route, why}]`.
-- **`ui`** (components, views). Find which screen renders each view (`grep` for its import; `npx tapgraph setup screens <word>` to get the id) and add its touch points to **that screen id**: a part may contain `{"id": "<screen id>", "route": "<same route>", "touchpoints": [...]}` for a screen another unit declared; the merge unites them. For anything used on many screens (top bar, sidebar, a confirm dialog, a table toolbar) write a **component** instead: `"components": [{ "id", "name", "usedBy": ["screen ids"] | "all", "reads": [...], "touchpoints": [...] }]`. It is described once and spread onto every screen at merge.
-- **`logic`** (stores, hooks, utilities). Usually no screens. Record `state` entries (`id`, `where`, `note`: what clears it, what does not) and anything that corrects NOTES.md.
+- **`screens`** (holds route files). For each real screen: `id` (**from the canonical table in NOTES.md**; never invent a different one for the same route), `name`, `route` as a full absolute URL pattern (`/orders/:id`; a trailing `/*` covers any deeper path; `:id` also covers literal segments such as `/accounts/onbudget`), optional `routes` (other URLs that show the same screen), `source` (file:line), `guards`, `roles`, `variants` (empty / loading / error / with data / permission-limited: each becomes a scenario the tester ticks), `reads` (state ids it shows). Route files are often thin wrappers: follow the import far enough to list the touch points you can see, and leave the rest to the unit that holds the component. Route candidates that are not screens (redirects, API paths, concrete examples of a parameterised route) go in a top-level `"notScreens": [{route, why}]`.
+- **`ui`** (components, views). Find which screen renders each view (`grep` for its import; `npx tapgraph setup screens <word>` to get the id) and add its touch points to **that screen id**: a part may contain `{"id": "<screen id>", "route": "<same route>", "touchpoints": [...]}` for a screen another unit declared; the merge unites them. For anything used on many screens (top bar, sidebar, a confirm dialog, a table toolbar) write a **component** instead: `"components": [{ "id", "name", "usedBy": ["screen ids"] | "all", "reads": [...], "touchpoints": [...] }]`. It is described once and counted once, wherever it appears. `usedBy` is required: a generic widget (a date picker, a menu primitive) with no screens attached is dropped from the scenarios, so either attach it to the screens that use it or leave it out and describe its use on those screens. **A modal or dialog is a component with `"dialog": "<the title the user sees>"`** and `usedBy` = the screens that can open it. Its touch points are then matched only while that dialog is open, so `Save` in the Rule dialog and `Save` in the Schedule dialog stay two different touch points; do not rename them to make them unique. If one modal shows different titles (create / edit), give the part of the title that never changes. A popover or sheet without a title has no `dialog`: describe its controls on the screen or component that opens it.
+- **`logic`** (stores, hooks, utilities). Usually no screens. Record `state` entries (`id`, `where`, `note`: what clears it, what does not) and anything that corrects NOTES.md. A new state id you had to invent goes under `state` too, so the merge knows it.
 - **`server`**. A light pass: no screens. Only note, under `state`, server-side rules a tester could trip over from the UI (validation the client does not mirror, status transitions, idempotency, permission checks).
+
+For `logic` and `server` units you may read for what matters instead of every line, **but say so**: put `"notRead": ["path or area", ...]` in the part. A part that claims a full read it did not do is worse than a part that admits a partial one.
 
 For **each touch point** (button, link, form submit, toggle, row action, menu item, keyboard shortcut, drag target):
 
 - `name`: the text the user reads (resolve i18n keys to the default language). For icon-only controls use the tooltip/aria-label, or `"<icon> icon"`.
-- `pattern`: only for controls whose text is data (a row in a list): a regex that will match its recorded label; `any of \\d+` matches collapsed rows.
-- `does`: one plain sentence, including the request it sends (`POST /api/orders`).
+- `pattern`: only for controls whose text is data: a regex on the label the recorder will see. A list of similar rows is recorded as `<first row's text> (any of N)`, so `any of \\d+` matches a row. For a single control whose text has a shape, describe the shape (`^-?[\\d.,]+$` for an amount). **Never write `.+`**: a pattern that matches anything is ignored except for repeated rows, and `model check` reports it.
+- Two different controls with the same visible text on one screen (two "Delete" buttons): keep the real text and tell them apart with `dialog`, or with `condition`; do not invent text the user never sees.
+- `does`: one plain sentence, including the request it sends (`POST /api/orders`). In apps without an HTTP API (a web-worker or desktop backend), name the message or handler instead (`send('transactions-batch-update')`).
 - `writes`: every state id it changes, including server data other screens show. Be thorough.
 - `goesTo`: screen id, if it navigates. `condition`: when it is visible or enabled.
 
 Do not invent. If you cannot tell what something does, write `"does": "UNCLEAR: <what you saw>"`. An honest gap is useful; a guess poisons the model.
 
-Running in parallel: give each sub-agent this file, NOTES.md and one unit id. Units are independent.
+One URL can render different things (narrow vs wide layout, a preference, a feature flag). Model that as `variants` of **one** screen (never a second screen id for the same URL) and say in `condition` which touch points belong to which.
+
+Keep `variants` short: at most about six per screen, and only situations in which the tester can do or see something different (empty, with data, error, read-only, narrow). Every variant is a scenario a person has to tick by hand; thirty of them will not be ticked.
+
+Running in parallel: give each sub-agent this file, NOTES.md and its unit ids; it gets a unit with `npx tapgraph setup show <unit-id>` and writes the part file. Units are independent, but **only one coordinator runs `setup done`** (it rewrites the queue file), after checking each part.
 
 ## Stage 2 — Merge (automatic)
 
@@ -71,9 +79,9 @@ npx tapgraph model merge .tapgraph/setup/parts/*.json -o expected-model.json
 
 `npx tapgraph setup next` now hands out cross-cutting items. Each is small enough to do with full attention; none needs the whole model.
 
-**`_cross-journeys`** (one item). You get the list of screens with their touch points and the test files the scanner set aside. Write `journeys` (10–40 for a large product): the flows the business depends on, as ordered steps `{screen, touch}`, each with `priority` `critical` / `high` / `normal`. Derive them from navigation, README/docs, and the e2e tests (they show what the team already considers a flow).
+**`_cross-journeys`** (one item). You get the list of screens with their touch points and the test files the scanner set aside. Write `journeys` (10–40 for a large product): the flows the business depends on, as ordered steps `{screen, touch}`, each with `priority` `critical` / `high` / `normal`. Use the touch-point names from the lists you are given, exactly: a step inherits that touch point's `pattern` and `dialog`, so you do not repeat them. A control inside a modal is `{screen: <any screen that can open it>, touch, dialog: <the modal's title>}`; it is recognised on every screen that shows the modal. Typing into a field is a step too (`touch` = the field's label). "Arrive on X" (`{screen}` alone) is met by whichever action takes the tester there. Derive them from navigation, README/docs, and the e2e tests (they show what the team already considers a flow).
 
-**`_cross-<state id>`** (one per piece of shared state). You get that state's writers (touch points) and readers (screens) with their source locations. Open the code of **every** writer and reader. Write `hazards` only where you can say concretely what could go wrong; `{"version": 1, "hazards": []}` is a valid and common answer. Look hard for:
+**`_cross-<state id>`** (one per piece of shared state). You get that state's writers (touch points) and readers (screens) with their source locations. Open the code of every writer and reader; when there are more than about twenty, open the ones that differ most and list the rest under `"notRead"` in the part. Write `hazards` only where you can say concretely what could go wrong; `{"version": 1, "hazards": []}` is a valid and common answer. Look hard for:
 
 - state **not cleared or invalidated** when something it depends on changes (a coupon after its item is removed, a selection after the list refetches, a cached list after a delete);
 - **guards that check one condition but not the others** the screen needs (signed in, but cart empty; has role, but record archived);
@@ -85,18 +93,20 @@ npx tapgraph model merge .tapgraph/setup/parts/*.json -o expected-model.json
 - **one user, two places**: two tabs, an action during loading, navigation during an in-flight request;
 - **flags and permissions** that hide a button but not the route behind it.
 
-Each hazard: `id`, `name` (what a tester would call it), `risk` (`high` / `medium` / `low`), `why` (the concrete code reason, with file:line), `source`, `steps` (the shortest ordered `{screen, touch}` list that would expose it; a step with only `screen` means "arrive there by any means", which is how Back, reload or a deep link is written), and `watch` (what the tester should look at after the last step, and what the bug would look like). A hazard is a **hypothesis for a human to test**, not a confirmed bug. Say what you saw; do not overstate.
+Each hazard: `id`, `name` (what a tester would call it), `risk` (`high` / `medium` / `low`), `why` (the concrete code reason, with file:line), `source`, `steps` (the shortest ordered `{screen, touch}` list that would expose it; a step with only `screen` means "arrive there by any means", which is how Back, reload or a deep link is written), and `watch` (what the tester should look at after the last step, and what the bug would look like). A keyboard shortcut is a step whose `touch` is the name the model gives that shortcut. A hazard is a **hypothesis for a human to test**, not a confirmed bug. Say what you saw; do not overstate.
+
+`setup done` checks the steps of a cross-cutting part against everything read so far and prints the ones whose `touch` matches no touch point on that screen. Fix those before moving on: a step nobody can match is a scenario that can never be completed.
 
 After each item: `npx tapgraph setup done <item-id>`. When `setup next` says ALL DONE:
 
 ```bash
 npx tapgraph model merge .tapgraph/setup/parts/*.json -o expected-model.json
-npx tapgraph model check expected-model.json
+npx tapgraph model check expected-model.json     # errors, then warnings: fix what you can, report the rest
 ```
 
 ## Stage 4 — Hand over
 
-Write `.tapgraph/setup/REPORT.md`: totals (screens, touch points, components, journeys, hazards by risk), the ten hazards you would test first and why, every `UNCLEAR`, areas you could not analyse (generated code, remote config, micro-frontends loaded at runtime, screens built from server metadata), and the commit hash you read. Commit `expected-model.json` and `.tapgraph/setup/` to the app repo so the model can be refreshed.
+Write `.tapgraph/setup/REPORT.md`: totals (screens, touch points, components, journeys, hazards by risk), the ten hazards you would test first and why, every `UNCLEAR`, every `notRead`, the warnings `model check` still prints, areas you could not analyse (generated code, remote config, micro-frontends loaded at runtime, screens built from server metadata), and the commit hash you read. Commit `expected-model.json` and `.tapgraph/setup/` to the app repo so the model can be refreshed.
 
 ## Refreshing after code changes
 
@@ -106,5 +116,5 @@ Run `npx tapgraph code-scan .` again. Unit ids are stable; a unit stays `done` o
 
 - Every route candidate is a screen in the model or listed under `notScreens` with a reason.
 - Pick five screens at random, open the component, and confirm the touch-point names are what a user would actually read.
-- Every touch point that sends a non-GET request has `writes`.
+- Every touch point that changes data (a non-GET request, or a write message to the backend) has `writes`.
 - Every hazard's `why` cites code you opened, and its `steps` use touch-point names that exist in the model.

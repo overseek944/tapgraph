@@ -167,7 +167,9 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await panel.locator('#replay-go').click();
     await page.getByText('Coupon SAVE10 applied').waitFor({ timeout: 8000 });
     await panel.getByText('Returning to an earlier point').waitFor({ state: 'detached', timeout: 8000 });
-    assert.match(await panel.locator('#main').innerText(), /Remove[^\n]*\n[^\n]*\n?May also change: [^\n]*Checkout/);   // Remove changes cart.lines, which Checkout reads
+    const back = await panel.locator('#main').innerText();
+    assert.match(back, /Add one[^\n]*\n[^\n]*\n?May also change: [^\n]*Checkout/);   // Add one changes cart.lines, which Checkout reads
+    assert.match(back, /Started over from the first page/);                         // the restart is part of the record, not blamed on the last click
 
     // A teammate's exported trace can be opened and returned to: the bug report IS the reproduction.
     const exported = join(tmp, 'teammate.trace.json');

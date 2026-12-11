@@ -66,3 +66,16 @@ Asked whether it will work smoothly on 5 to 10 lakh lines of very complicated en
 - **"Pressing this button might also cause something"**: for each touch point, say what else it affects.
 - **Journal**: note every step the tester takes, so they never have to reconstruct steps for a bug report, and can **switch back to an earlier state**.
 - **Live, on the real platform URL, assisting the tester, never replacing them.**
+
+## Messages 5 and 6 (2026-12-11), verbatim
+
+> keep building it is very big mega project so complete everything e2e test everything and only then notify me... till the good bye and keep building yoursself.. you have access to evrrything... you can run background jobs if you need it...
+
+> you can pick up any github project that has very large and has UI and code both of it.. and then try to do it yourself... dont ask me for anything... dont make repo public as of now.. else keep everything like a open sourc e project.. so that i can make it opublic anytimre.,.,
+
+### How this was read
+
+- **Stop waiting for the owner's own application.** Pick a large open-source product with UI and backend in one repository and run the entire pipeline on it: agents read the code, the crawler maps the running app, a tester works in it with the side panel, an agent follows over MCP.
+- **Fix what breaks and write down what is still wrong.** The trial is the test of the tool, not a demo of it.
+- **The repository stays private, but must be ready to be made public on any day**: licence, contributing guide, code of conduct, security policy, issue and PR templates, CI, no secrets, no sandbox paths.
+- **Do not ask for anything; report once, at the end.**

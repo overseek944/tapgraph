@@ -160,7 +160,8 @@ test('live advice: statuses, sequences to try now, hazards in progress, errors',
   const ctx = prepare(map, MODEL);
   // tester: Home -> Open list (now on the list, nothing clicked there yet)
   let a = advise(ctx, trace('live', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]));
-  assert.equal(a.screen.label, map.states[a.screen.id].label);
+  assert.equal(map.states[a.screen.id].label, '/list [Delete]');
+  assert.equal(a.screen.label, 'Item list [Delete]');         // the page has no heading: the code model's name reads better than a URL
   assert.equal(a.screen.testedBefore, true);
   const del = a.touchpoints.find((t) => t.label === 'Delete');
   assert.equal(del.status, 'crawled');                        // only the crawler ever pressed it
@@ -269,14 +270,16 @@ test('scenarios: cause→effect checks are generated from who writes and who rea
     ],
   };
   const fx = effectScenarios(m);
-  assert.deepEqual(fx.map((e) => e.id), ['effect:list:delete>home']);       // Delete changes items; Home shows items
+  assert.deepEqual(fx.map((e) => e.id), ['effect:list:delete>items']);      // Delete changes items; Home shows items
   assert.match(fx[0].why, /changes items, which Home shows/);
   // not covered by a walk that never deletes; covered once a tester deletes and then goes home
-  assert.deepEqual(compareExpected([buildGraph([manual])], m).summary.effects, { total: 1, done: 0 });
+  // two checks: the action that changes items is followed by a look at a place showing them, and that place is looked at after a change
+  assert.deepEqual(compareExpected([buildGraph([manual])], m).summary.effects, { total: 2, done: 0 });
   const deleted = trace('m3', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }, click(LIST, 'Delete'), { t: 'snapshot', snap: EMPTY }, click(EMPTY, 'Home'), { t: 'snapshot', snap: HOME }]);
   const cmp = compareExpected([buildGraph([deleted])], m);
-  assert.deepEqual(cmp.summary.effects, { total: 1, done: 1 });
-  assert.deepEqual(cmp.summary.scenarios, { total: 6, done: 4 });           // 5 touch points + 1 effect; Settings and its Home untouched
+  assert.deepEqual(cmp.summary.effects, { total: 2, done: 2 });
+  assert.equal(cmp.summary.effectPairs, 1);
+  assert.deepEqual(cmp.summary.scenarios, { total: 7, done: 5 });           // 5 touch points + 2 cause→effect checks; Settings and its Home untouched
   // live: before pressing Delete the tester is told what else it touches; after, the check is in progress
   const ctx = prepare(null, m);
   let a = advise(ctx, trace('l', 'manual', deleted.events.slice(0, 3)));
@@ -353,8 +356,92 @@ test('code model at scale: agreed screen ids from the scanner, shared components
     { version: 1, components: [{ id: 'top-bar', usedBy: 'all', reads: ['auth.user'], touchpoints: [{ name: 'Sign out', writes: ['auth.user'] }] }] },
   ]);
   assert.deepEqual(validateModel(merged), []);
-  assert.deepEqual(merged.screens[0].touchpoints.map((t) => t.name), ['Cancel booking', 'Reschedule', 'Sign out']);
-  assert.deepEqual(merged.screens[1].touchpoints.map((t) => t.name), ['Sign out']);
-  assert.deepEqual(merged.screens[1].reads, ['auth.user']);
+  assert.deepEqual(merged.screens[0].touchpoints.map((t) => t.name), ['Cancel booking', 'Reschedule']);
+  // the shared header is ONE owner with one "Sign out", met on every screen: counted once, matched anywhere
+  const { indexModel } = await import('../src/core/expected.js');
+  const idx = indexModel(merged);
+  assert.deepEqual(idx.onScreen.get('bookings-status').map((x) => x.tp.name), ['Cancel booking', 'Reschedule', 'Sign out']);
+  assert.deepEqual(idx.onScreen.get('home').map((x) => x.tp.name), ['Sign out']);
+  assert.equal(idx.owners.reduce((a, o) => a + o.tps.length, 0), 3);
   assert.ok(validateModel({ version: 1, screens: [], components: [{ id: 'c', usedBy: ['ghost'] }] }).length);
+});
+
+test('apps without landmarks: site chrome is learned from what repeats across routes; screens are named by the highlighted menu item', async () => {
+  const { learnChrome } = await import('../src/core/fingerprint.js');
+  // a div-built sidebar: nothing is marked as nav, the page title is always the product name
+  const side = (cur, pinned) => ['Budget', 'Reports', 'Schedules', 'Settings'].map((n, i) => ({ role: 'link', name: n, tag: 'a', struct: pinned ? 'div.side>a' : 'div.float>a', selector: 'a', region: 'main', ...(n === cur ? { current: true } : {}) }))
+    .concat([{ role: 'button', name: pinned ? 'Unpin sidebar' : 'Pin sidebar', tag: 'button', struct: 'div>button', selector: 'b', region: 'main' }]);
+  const page = (path, cur, body, pinned = true) => ({ url: 'http://app.test' + path, title: 'Acme', headings: [], hasH1: false, dialog: null, elements: [...side(cur, pinned), ...body.map((n) => ({ role: 'button', name: n, tag: 'button', struct: 'main>button', selector: 'x', region: 'main' }))].map((e, i) => ({ ...e, i })) });
+  const B = page('/budget', 'Budget', ['Add category']); const R = page('/reports', 'Reports', ['New report']); const S = page('/schedules', 'Schedules', ['Add schedule']);
+  const Bfloat = page('/budget', 'Budget', ['Add category'], false);
+  assert.deepEqual(learnChrome([B, R, S]), ['button|Unpin sidebar', 'link|Budget', 'link|Reports', 'link|Schedules', 'link|Settings']);
+  const nav = (from, name) => { const e = from.elements.find((x) => x.name === name); return { t: 'action', type: 'click', el: e, elIndex: e.i, before: from }; };
+  const g = buildGraph([trace('c', 'crawl', [{ t: 'snapshot', snap: B }, nav(B, 'Reports'), { t: 'snapshot', snap: R }, nav(R, 'Schedules'), { t: 'snapshot', snap: S }, nav(S, 'Budget'), { t: 'snapshot', snap: B }, nav(B, 'Unpin sidebar'), { t: 'snapshot', snap: Bfloat },
+    nav(Bfloat, 'Reports'), { t: 'snapshot', snap: page('/reports', 'Reports', ['New report'], false) }, nav(page('/reports', 'Reports', ['New report'], false), 'Schedules'), { t: 'snapshot', snap: page('/schedules', 'Schedules', ['Add schedule'], false) }])]);
+  assert.deepEqual(Object.values(g.states).map((s) => s.label).sort(), ['Budget', 'Reports', 'Schedules'], 'pinning the sidebar is context, not a fourth screen; names come from the current menu item');
+  assert.ok(Object.values(g.transitions).every((t) => t.global), 'menu clicks and the sidebar toggle are recognised as site-wide controls');
+  // the learned chrome travels with the map, so a live session computes the same screen ids
+  const { prepare, advise } = await import('../src/core/live.js');
+  const a = advise(prepare(g, null), trace('live', 'manual', [{ t: 'snapshot', snap: Bfloat }]));
+  assert.equal(a.screen.known, true);
+  assert.equal(a.screen.label, 'Budget');
+});
+
+test('code model on a real-shaped app: dialogs scope their controls, one screen can have several URLs', async () => {
+  const { mergeModels, compareExpected, normRoute } = await import('../src/core/expected.js');
+  assert.equal(normRoute('/reports/*'), '/reports/*');
+  const m = mergeModels([{ version: 1,
+    screens: [{ id: 'accounts', name: 'Accounts', route: '/accounts/:id', routes: ['/accounts'], touchpoints: [{ name: 'Add rule' }, { name: 'Add schedule' }] }, { id: 'reports', route: '/reports/*', touchpoints: [] }],
+    components: [
+      { id: 'modal-rule', dialog: 'Rule', usedBy: ['accounts'], touchpoints: [{ name: 'Save', writes: ['server.rules'] }] },
+      { id: 'modal-schedule', dialog: 'Schedule', usedBy: ['accounts'], touchpoints: [{ name: 'Save', writes: ['server.schedules'] }] },
+    ] }]);
+  const page = snap('/accounts/onbudget', ['Add rule', 'Add schedule']);                // a literal URL, not an id
+  const ruleDlg = snap('/accounts/onbudget', ['Save', 'Cancel'], { dialog: 'Rule' });
+  const t = trace('m', 'manual', [{ t: 'snapshot', snap: page }, click(page, 'Add rule'), { t: 'snapshot', snap: ruleDlg }, click(ruleDlg, 'Save'), { t: 'snapshot', snap: page },
+    click(page, 'Add rule'), { t: 'snapshot', snap: snap('/reports/custom/abc', ['x']) }]);
+  const c = compareExpected([buildGraph([t])], m);
+  assert.equal(c.screens[0].tested, true, '/accounts/:id covers /accounts/onbudget');
+  assert.equal(c.screens[1].seen, true, '/reports/* covers deeper report URLs');
+  assert.deepEqual(c.components.map((x) => [x.id, x.dialog, x.touchpoints[0].tested]), [['modal-rule', 'Rule', true], ['modal-schedule', 'Schedule', false]], 'Save in the Rule dialog does not tick Save in the Schedule dialog');
+  assert.deepEqual(c.summary.touchpoints, { total: 4, done: 2 });          // Add rule, Add schedule, and one Save per dialog
+  assert.deepEqual(c.unexpected, []);
+});
+
+test('code model on a real-shaped app: one click ticks one control, ".+" is not a pattern, steps use the model\'s patterns', async () => {
+  const { mergeModels, compareExpected, indexModel, lintModel, stepMatches } = await import('../src/core/expected.js');
+  const { prepare, advise } = await import('../src/core/live.js');
+  const m = mergeModels([
+    { version: 1, screens: [{ id: 'budget', name: 'Budget', route: '/budget', variants: ['Wide', 'empty'],
+      touchpoints: [{ name: 'Budget' }, { name: 'Rename budget' }, { name: 'Search budget' }, { name: 'Category row', pattern: '.+' }, { name: 'Budgeted amount', pattern: '^-?[\\d#.,]+$', writes: ['budget.amounts'] }, { name: 'Switch file' }] }] },
+    { version: 1, screens: [{ id: 'budget', route: '/budget', variants: ['wide', 'narrow'], touchpoints: [{ name: 'Reports' }] }],
+      components: [{ id: 'sidebar', usedBy: ['budget'], touchpoints: [{ name: 'Reports' }, { name: 'Add account' }] }],
+      hazards: [
+        { id: 'arrive-first', why: 'w', steps: [{ screen: 'budget' }, { screen: 'budget', touch: 'Switch file' }] },
+        { id: 'amount-then-switch', why: 'w', steps: [{ screen: 'budget', touch: 'Budgeted amount' }, { screen: 'budget', touch: 'Switch file' }] },
+        { id: 'unknown-words', why: 'w', steps: [{ screen: 'budget', touch: 'Merge and edit rule' }] },
+      ] },
+  ]);
+  assert.deepEqual(m.screens[0].variants, ['Wide', 'empty', 'narrow'], 'the same variant named by two units is one variant');
+  const idx = indexModel(m);
+  const names = (label, st = { route: '/budget' }) => idx.touched(label, st).map((h) => h.owner.id + ':' + h.tp.name);
+  assert.deepEqual(names('Budget'), ['budget:Budget'], 'not Rename budget, not Search budget');
+  assert.deepEqual(names('Reports'), ['sidebar:Reports'], 'listed by the screen and by its component: counted once, in the component');
+  assert.deepEqual(names('Start budgeting'), [], 'a catch-all pattern does not swallow an unknown button');
+  assert.deepEqual(names('Food (any of 12)'), ['budget:Category row'], 'it does match a repeated row');
+  assert.deepEqual(names('1,250.00'), ['budget:Budgeted amount']);
+  assert.equal(compareExpected([], m).summary.touchpoints.total, 8);       // 6 on the screen + 2 in the sidebar
+  const lint = lintModel(m).join('\n');
+  assert.match(lint, /1 touch points have a pattern that matches any text/);
+  assert.match(lint, /unknown-words step 1: "Merge and edit rule" is not a touch point/);
+  assert.doesNotMatch(lint, /amount-then-switch/);
+
+  const B = snap('/budget', ['Budget', '1,250.00', 'Switch file']);
+  const t = trace('m', 'manual', [{ t: 'snapshot', snap: B }, click(B, '1,250.00'), { t: 'snapshot', snap: snap('/budget', ['Budget', '1,300.00', 'Switch file']) }]);
+  const g = buildGraph([t]);
+  assert.equal(stepMatches(g, Object.values(g.transitions)[0], m.hazards[1].steps[0], idx), true, 'the step names the touch point; the touch point knows what its label looks like');
+  const a = advise(prepare(null, m), t);
+  const st = Object.fromEntries(a.sequences.map((q) => [q.id, q.status]));
+  assert.equal(st['amount-then-switch'], 'in-progress');
+  assert.equal(st['arrive-first'], 'open', 'standing on a screen does not start a sequence');
 });

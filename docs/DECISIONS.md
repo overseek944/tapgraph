@@ -82,3 +82,25 @@ An action used to carry a full copy of the snapshot that had just been sent. Tra
 
 ### 2026-12-11 — Agent turns were not built
 Letting the tool press untested controls in the tester's own tab would cover the list faster, but the owner's direction is that the tester tests and the tool assists; on a live URL an unintended click is costly; and presses made by the tool should not count as tested. It stays on the roadmap behind an explicit owner decision.
+
+### 2026-12-11 — A touch point has one owner; cause → effect is "each choice"
+Seen on Actual Budget: copying a sidebar's 40 controls onto 65 screens gave 14,529 touch points, and writer × reader gave 71,590 checks. Nobody finishes that list, and a list nobody can finish is not what "100%" was meant to be. A control now belongs to one owner (a screen, or a shared component) and counts once. Cause → effect follows the each-choice rule: every state-changing action followed once by a look at a place that shows the change, and every such place looked at once after a change. The full pair count stays visible as a number so the reduction is not hidden.
+
+### 2026-12-11 — One click ticks one control
+Loose matching ("one name contains the other") ticked five touch points per click on a model with 1,800 names. Coverage that overstates is worse than no coverage: it tells a tester they are done. Only the best-fitting name counts, exact first, then whole-word containment of at least half. Where the model itself is ambiguous (the same name in two components on one screen) both are ticked and `model check` reports how many such names there are.
+
+### 2026-12-11 — A pattern that matches anything is not a pattern
+Agents wrote `.+` for 84 data-driven controls. Honouring it ticks the control on every click; rejecting the model would throw away a day of reading. Such a pattern is accepted but only matches repeated rows, and only when one such control is on the screen. Under-counting here is deliberate: an unticked control costs a tester a second look, a falsely ticked one hides a gap.
+
+### 2026-12-11 — Typing is remembered, not turned into a transition
+Typing that changes nothing visible is still not a transition (it would multiply sequences without adding any). But a form field the tester filled was used, and journeys contain "fill in Name". The walk keeps a side list of typed fields, labels only. Values stay unrecorded.
+
+### 2026-12-11 — Return here does not pretend the app was reset
+A real product keeps what the tester did (the budget exists, the user is signed in), so the first recorded steps may be gone after a restart. Return here now skips to the latest step whose result the app already shows (same screen, or same address with no dialog), says which steps it skipped and that earlier data is still there. A restart is written into the trace as `reset`, so the graph does not blame the reloaded page on the last click.
+
+### 2026-12-11 — Warnings instead of rejection for a model written by agents
+A merged model from fifty agents is never clean. Errors are kept for what makes the model unusable (unknown screen ids, missing steps). Everything that only makes counts less reliable (shared URLs, duplicate names, catch-all patterns, steps that match nothing) is a warning in `model check`, and belongs in the hand-over report.
+
+### 2026-12-11 — MIT licence, chosen without asking
+The owner said to keep the repository ready to be made public and not to ask questions. MIT is the least surprising choice for a developer tool and the easiest to change before the first public release. Listed under open questions in the roadmap.
+

@@ -81,6 +81,12 @@ export async function explore(opts) {
       } catch { await new Promise((r) => setTimeout(r, 150)); }
     }
     if (!snap) throw new Error('page agent unreachable at ' + page.url());
+    // A screen with nothing to touch right after an action is almost always still loading
+    // (a worker starting, a database opening). Give it time before calling it a dead end.
+    for (let waited = 0; snap.elements.length === 0 && waited < 10000; waited += 500) {
+      await new Promise((r) => setTimeout(r, 500));
+      snap = await page.evaluate(async ([q, r]) => { await window['__tapgraph'].settle(q); return window['__tapgraph'].snapshot(r); }, [quiet, reason]).catch(() => snap);
+    }
     ev({ t: 'snapshot', snap });
     const st = /** @type {any} */ (stateOf(snap, cfg));
     st.snap = snap;

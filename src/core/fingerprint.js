@@ -31,6 +31,12 @@ export const DEFAULT_CONFIG = {
    * 'full':   chrome is part of the identity too. The crawler always explores at this level.
    */
   granularity: 'screen',
+  /**
+   * Site chrome that the page does not mark up as header/nav/footer. Regexes on element structure
+   * force it; otherwise the builder LEARNS it: a control seen on most routes is chrome (chromeSigs).
+   */
+  chrome: [],
+  chromeSigs: null,
   /** sources that count as "tested" (crawl only discovers) */
   testedBy: ['manual', 'playwright'],
 };
@@ -65,6 +71,26 @@ export function requestSig(method, url, baseUrl) {
 
 // Numbers become '#', except zero: "Cart (0)" and "Cart (3)" are different situations
 // (empty vs not), "Cart (3)" and "Cart (5)" are the same one.
+/** identity of one control across pages, used to learn which controls are site chrome */
+// Role + name, not structure: a sidebar that can be pinned or floating changes its markup but not what it is.
+export const chromeSig = (e) => (normName(e.name) ? `${e.role}|${normName(e.name)}` : `${e.role}||${e.struct}`);
+
+/**
+ * Many apps build their sidebar and top bar from plain divs. A control that shows up on most
+ * of the app's routes is site chrome whatever its markup says.
+ * @param {any[]} snapshots @returns {string[]}
+ */
+export function learnChrome(snapshots, cfg = DEFAULT_CONFIG) {
+  const routesOf = new Map(); const routes = new Set();
+  for (const snap of snapshots) {
+    if (snap.dialog) continue;
+    const r = routeOf(snap.url, cfg); routes.add(r);
+    for (const e of snap.elements || []) { const k = chromeSig(e); if (!routesOf.has(k)) routesOf.set(k, new Set()); routesOf.get(k).add(r); }
+  }
+  if (routes.size < 3) return [];
+  return [...routesOf].filter(([, rs]) => rs.size >= Math.max(3, Math.ceil(routes.size * 0.6))).map(([k]) => k).sort();
+}
+
 export const normName = (s) => (s || '').replace(/\d+([.,]\d+)*/g, (m) => (/^[0.,]+$/.test(m) ? '0' : '#')).replace(/\s+/g, ' ').trim().slice(0, 60);
 
 const flagsOf = (e) => (e.disabled ? '|disabled' : '') + (e.checked ? '|checked' : '') + (e.expanded ? '|expanded' : '') + (e.current ? '|current' : '');
@@ -99,7 +125,9 @@ function collapsedGroups(elements, cfg) {
  */
 export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   const route = routeOf(snap.url, cfg);
-  const elements = (snap.elements || []).filter((e) => !matches(cfg.ignore, `${e.role}|${e.name}`));
+  const learned = cfg.chromeSigs ? (cfg.chromeSigs instanceof Set ? cfg.chromeSigs : (cfg.chromeSigs = new Set(cfg.chromeSigs))) : null;
+  const elements = (snap.elements || []).filter((e) => !matches(cfg.ignore, `${e.role}|${e.name}`))
+    .map((e) => (e.region !== 'chrome' && ((learned && learned.has(chromeSig(e))) || (cfg.chrome && cfg.chrome.length && matches(cfg.chrome, e.struct))) ? { ...e, region: 'chrome' } : e));
   const collapsed = collapsedGroups(elements, cfg);
 
   // Two different controls can share role+name (a "Sign in" button in the header and one
@@ -141,8 +169,14 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   const full = cfg.granularity === 'full';
   const id = full ? fullId : screenId;
   const sorted = full ? [...main, ...ctx].sort() : main;
-  const h1 = (snap.headings || [])[0];
-  let label = route.includes(':id') ? route : (h1 || snap.title || route);
+  // Name of the screen, best signal first: its h1; the highlighted item of the site menu
+  // ("Budget" is current); the route; the page title (often just the product name).
+  const h1 = snap.hasH1 === false ? null : (snap.headings || [])[0];
+  const current = elements.find((e) => e.current && e.region === 'chrome' && e.name);
+  const pretty = route.replace(/^#?\//, '').replace(/\/:id/g, '').replace(/[-_/]+/g, ' ').trim();
+  // "All accounts 1,204.50" is a fine menu item and a poor screen name: drop the figures
+  const currentName = current ? normName(current.name).replace(/(\s+[#0][#0.,*\s]*)+$/, '').trim() : '';
+  let label = route.includes(':id') && !currentName ? route : (h1 || currentName || (pretty ? pretty[0].toUpperCase() + pretty.slice(1) : '') || snap.title || route);
   if (snap.dialog) label += ' › ' + snap.dialog;
 
   return {

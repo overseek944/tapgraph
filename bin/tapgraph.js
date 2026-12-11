@@ -37,7 +37,7 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
   Codebase setup (see agent/SETUP.md)
   tapgraph code-scan <repo-dir> [--max-unit-loc 4000] [--reset]
       Inventory the codebase and cut it into units an agent can read; writes <repo>/.tapgraph/setup/.
-  tapgraph setup status|next|done <unit-id>|screens [filter] [--dir <repo-dir>]
+  tapgraph setup status|next|show <unit-id>|list [pending|done]|done <unit-id>|screens [filter] [--dir <repo-dir>]
       Work queue for the setup agent. Resumable: stop and continue any time.
   tapgraph model merge <part.json...> -o expected-model.json
   tapgraph model check <expected-model.json>
@@ -132,7 +132,7 @@ try {
   } else if (cmd === 'setup') {
     const { join } = await import('node:path');
     const { readdirSync } = await import('node:fs');
-    const { validateModel, mergeModels } = await import('../src/core/expected.js');
+    const { validateModel, mergeModels, indexModel, lintModel } = await import('../src/core/expected.js');
     const dir = join(flags.dir || '.', '.tapgraph', 'setup');
     const qf = join(dir, 'queue.json');
     if (!existsSync(qf)) throw new Error(`no ${qf}; run \`tapgraph code-scan <repo-dir>\` first`);
@@ -146,10 +146,11 @@ try {
       const m = mergeModels(parts());
       const safe = (x) => x.replace(/[^\w.-]/g, '_');
       const items = [{ id: '_cross-journeys', kind: 'journeys', status: 'pending' }];
-      const ids = new Set([...(m.state || []).map((x) => x.id), ...m.screens.flatMap((x) => [...(x.reads || []), ...(x.touchpoints || []).flatMap((t) => t.writes || [])])]);
+      const owners = indexModel(m).owners; // screens and shared components
+      const ids = new Set(owners.flatMap((o) => [...o.reads, ...o.tps.flatMap((t) => t.writes || [])]));
       for (const st of [...ids].sort()) {
-        const writers = m.screens.flatMap((sc) => (sc.touchpoints || []).filter((t) => (t.writes || []).includes(st)).map(() => sc.id));
-        const readers = m.screens.filter((sc) => (sc.reads || []).includes(st)).map((sc) => sc.id);
+        const writers = owners.flatMap((o) => o.tps.filter((t) => (t.writes || []).includes(st)).map(() => o.id));
+        const readers = owners.filter((o) => o.reads.includes(st)).map((o) => o.id);
         if (writers.length && (new Set([...writers, ...readers]).size > 1 || writers.length > 1)) items.push({ id: '_cross-' + safe(st), kind: 'state', state: st, status: 'pending' });
       }
       const old = Array.isArray(q.cross) ? q.cross : [];
@@ -157,10 +158,35 @@ try {
       save();
       return m;
     };
+    const printCross = (m, it, remaining) => {
+      if (it.kind === 'journeys') {
+        console.log(JSON.stringify({ stage: 3, item: it.id, task: 'Write the journeys the business depends on (agent/SETUP.md, stage 3). Steps must use screen ids and touch-point names from the lists below. A control that lives in a component is written as a step on one of the screens in its usedBy, with the component\'s dialog.', remaining, writePartTo: `.tapgraph/setup/parts/${it.id}.json`, screens: m.screens.map((sc) => ({ id: sc.id, name: sc.name, route: sc.route, touchpoints: (sc.touchpoints || []).map((t) => (t.dialog ? `${t.name} [dialog: ${t.dialog}]` : t.name)) })), components: (m.components || []).filter((c) => (c.touchpoints || []).length).map((c) => ({ id: c.id, dialog: c.dialog, usedBy: c.usedBy === 'all' ? 'all' : c.usedBy.slice(0, 4), touchpoints: c.touchpoints.map((t) => t.name) })), testsToConsult: (inv.tests || []).slice(0, 150) }, null, 1));
+      } else {
+          const owners = indexModel(m).owners;
+          const src = (o) => (o.kind === 'screen' ? m.screens : m.components).find((x) => x.id === o.id)?.source;
+          const where = (o) => (o.kind === 'screen' ? { screen: o.id } : { component: o.id, dialog: o.dialog || undefined, onScreens: o.screens.slice(0, 6), onScreensTotal: o.screens.length });
+          const writers = owners.flatMap((o) => o.tps.filter((t) => (t.writes || []).includes(it.state)).map((t) => ({ ...where(o), touch: t.name, does: t.does, condition: t.condition, source: src(o) })));
+          const readers = owners.filter((o) => o.reads.includes(it.state)).map((o) => ({ ...where(o), name: o.name, source: src(o) }));
+          console.log(JSON.stringify({ stage: 3, item: it.id, task: 'Hazards for ONE piece of state (agent/SETUP.md, stage 3). Open the source of the writers and readers below; with more than about 20, open the ones that differ most and say in "notes" which you did not open. Write only hazards you can justify from code; an empty list is a valid answer. A writer that lives in a component is written as a step on one of its onScreens, with its dialog.', remaining, writePartTo: `.tapgraph/setup/parts/${it.id}.json`, state: (m.state || []).find((x) => x.id === it.state) || { id: it.state }, writers, readers }, null, 1));
+      }
+    };
     if (pos[0] === 'screens') {
       // the agreed screen ids: `tapgraph setup screens bookings` filters by route or file
       const f = (pos[1] || '').toLowerCase();
       for (const r of inv.routes) if (r.screenId && (!f || (r.route + ' ' + r.file).toLowerCase().includes(f))) console.log(`${r.screenId}\t${r.route}\t${r.file}:${r.line}`);
+    } else if (pos[0] === 'show' && String(pos[1]).startsWith('_cross-')) {
+      const m = planCross();
+      const it = q.cross.find((x) => x.id === pos[1]);
+      if (!it) throw new Error('unknown cross-cutting item ' + pos[1]);
+      printCross(m, it, q.cross.filter((x) => x.status !== 'done').length);
+    } else if (pos[0] === 'show') {
+      // any unit by id, for agents working in parallel (each is handed ids instead of taking "next")
+      const full = inv.units.find((x) => x.id === pos[1]);
+      if (!full) throw new Error('unknown unit ' + pos[1]);
+      console.log(JSON.stringify({ stage: 1, unit: full.id, kind: full.kind, path: full.path, loc: full.loc, writePartTo: `.tapgraph/setup/parts/${full.id}.json`, files: full.files, routeCandidates: inv.routes.filter((r) => full.files.includes(r.file)) }, null, 1));
+    } else if (pos[0] === 'list') {
+      for (const u of q.units) if (!pos[1] || u.status === pos[1]) console.log(`${u.id}\t${u.kind}\t${u.loc}\t${u.status}`);
+      if (Array.isArray(q.cross)) for (const c of q.cross) if (!pos[1] || c.status === pos[1]) console.log(`${c.id}\tcross\t0\t${c.status}`);
     } else if (pos[0] === 'next') {
       const u = left[0];
       if (u) {
@@ -171,13 +197,7 @@ try {
         const it = q.cross.find((x) => x.status !== 'done');
         const remaining = q.cross.filter((x) => x.status !== 'done').length;
         if (!it) console.log('ALL DONE. Run: tapgraph model merge .tapgraph/setup/parts/*.json -o expected-model.json && tapgraph model check expected-model.json');
-        else if (it.kind === 'journeys') {
-          console.log(JSON.stringify({ stage: 3, item: it.id, task: 'Write the journeys the business depends on (agent/SETUP.md, stage 3). Steps must use screen ids and touch-point names from the list below.', remaining, writePartTo: `.tapgraph/setup/parts/${it.id}.json`, screens: m.screens.map((sc) => ({ id: sc.id, name: sc.name, route: sc.route, touchpoints: (sc.touchpoints || []).map((t) => t.name) })), testsToConsult: (inv.tests || []).slice(0, 150) }, null, 1));
-        } else {
-          const writers = m.screens.flatMap((sc) => (sc.touchpoints || []).filter((t) => (t.writes || []).includes(it.state)).map((t) => ({ screen: sc.id, touch: t.name, does: t.does, condition: t.condition, source: sc.source })));
-          const readers = m.screens.filter((sc) => (sc.reads || []).includes(it.state)).map((sc) => ({ screen: sc.id, name: sc.name, guards: sc.guards, variants: sc.variants, source: sc.source }));
-          console.log(JSON.stringify({ stage: 3, item: it.id, task: 'Hazards for ONE piece of state (agent/SETUP.md, stage 3). Open the source of every writer and reader below. Write only hazards you can justify from code; an empty list is a valid answer.', remaining, writePartTo: `.tapgraph/setup/parts/${it.id}.json`, state: (m.state || []).find((x) => x.id === it.state) || { id: it.state }, writers, readers }, null, 1));
-        }
+        else printCross(m, it, remaining);
       }
     } else if (pos[0] === 'done') {
       const id = pos[1];
@@ -189,6 +209,12 @@ try {
       if (!target) throw new Error('unknown unit or item ' + id);
       target.status = 'done';
       save();
+      if (id.startsWith('_cross-')) {
+        // steps are checked against everything read so far: a name nobody declared will never match a tester
+        const mine = readJson(part);
+        const lint = lintModel(mergeModels(parts()), new Set([...(mine.journeys || []), ...(mine.hazards || [])].map((x) => x.id)));
+        if (lint.length) console.error(`${lint.length} step(s) to look at again:\n  ` + lint.slice(0, 12).join('\n  '));
+      }
       const c = Array.isArray(q.cross) ? q.cross.filter((x) => x.status !== 'done').length : null;
       console.log(`ok. ${q.units.filter((u) => u.status !== 'done').length} units left${c === null ? '' : `, ${c} cross-cutting items left`}.`);
     } else {
@@ -197,16 +223,21 @@ try {
       console.log(Array.isArray(q.cross) ? `stage 3: ${q.cross.filter((x) => x.status === 'done').length}/${q.cross.length} cross-cutting items done` : 'stage 3: planned automatically when stage 1 is finished');
     }
   } else if (cmd === 'model') {
-    const { validateModel, mergeModels } = await import('../src/core/expected.js');
+    const { validateModel, mergeModels, lintModel } = await import('../src/core/expected.js');
     if (pos[0] === 'merge') {
-      const m = mergeModels(pos.slice(1).map(readJson));
+      const warnings = [];
+      const m = mergeModels(pos.slice(1).map(readJson), { warnings });
       const errs = validateModel(m);
+      if (warnings.length) { console.error(`${warnings.length} warnings (first 10):\n  ` + warnings.slice(0, 10).join('\n  ')); if (flags.warnings) write(flags.warnings, warnings.join('\n') + '\n'); }
       write(flags.o || 'expected-model.json', JSON.stringify(m, null, 1));
       console.log(`${m.screens.length} screens, ${m.screens.reduce((a, x) => a + (x.touchpoints || []).length, 0)} touch points, ${m.journeys.length} journeys, ${m.hazards.length} hazards`);
       if (errs.length) { console.error('Problems to fix:\n  ' + errs.join('\n  ')); process.exit(1); }
     } else {
-      const errs = validateModel(readJson(pos[1] || pos[0]));
+      const m = readJson(pos[1] || pos[0]);
+      const errs = validateModel(m);
       if (errs.length) { console.error(errs.join('\n')); process.exit(1); }
+      const lint = lintModel(m);
+      if (lint.length) { console.error(`${lint.length} warnings${flags.all ? '' : ' (first 20; --all for the rest)'}:\n  ` + (flags.all ? lint : lint.slice(0, 20)).join('\n  ')); if (flags.warnings) write(flags.warnings, lint.join('\n') + '\n'); }
       console.log('model is valid');
     }
   } else if (cmd === 'gaps') {

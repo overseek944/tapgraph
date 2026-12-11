@@ -10,7 +10,7 @@ It also keeps the tester's **journal**:
 
 - **Your path**: every step in order, where it led, which request failed. *Copy* gives the exact steps up to any point, ready to paste into a ticket.
 - **Add note** pins a remark to the moment ("total looks wrong").
-- **Return here** takes the app back to any earlier point: it reloads the start page and presses the tester's own recorded steps again, visibly. When a step was typing (which is never recorded), it outlines the field and waits for the tester to fill it in and press Continue. If the app does not respond the same way this time, it stops and says where.
+- **Return here** takes the app back to any earlier point: it reloads the start page and presses the tester's own recorded steps again, visibly. When a step was typing (which is never recorded), it outlines the field and waits for the tester to fill it in and press Continue. An app that remembers what you did (still signed in, the record already exists) will not show the first steps again; the panel then carries on from the latest step whose result is already on screen, and says which steps it skipped. If it cannot find its place, it stops and says where. The restart is noted in the journal.
 
 - **Open a saved path…** loads a trace a teammate exported and offers the same *Return here* on their steps. A bug report with the trace attached is its own reproduction.
 - **Which situation is this?** When the code model lists variants of a screen (empty, with data, error, permission-limited), the panel shows them as chips; the tester ticks the one in front of them. Each variant is a scenario.

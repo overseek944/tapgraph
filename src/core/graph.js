@@ -10,16 +10,22 @@
  * the next action, i.e. the state the UI settled into. If no snapshot arrives,
  * the action was a self-loop.
  */
-import { DEFAULT_CONFIG, stateOf, requestSig, hash } from './fingerprint.js';
+import { DEFAULT_CONFIG, stateOf, requestSig, hash, learnChrome } from './fingerprint.js';
 
 /** @param {any[]} traces @param {any} [config] */
 export function buildGraph(traces, config = {}) {
   const cfg = { ...DEFAULT_CONFIG, ...config };
+  // Learn site chrome from everything recorded, unless the caller fixed it (the side panel uses the map's).
+  if (!cfg.chromeSigs) {
+    const snaps = [];
+    for (const t of traces) for (const e of t.events || []) { if (e.t === 'snapshot') snaps.push(e.snap); else if (e.t === 'action' && e.before) snaps.push(e.before); }
+    cfg.chromeSigs = learnChrome(snaps, cfg);
+  }
   const g = {
     version: 1,
     generatedAt: new Date().toISOString(),
     baseUrl: traces.find((t) => t.baseUrl)?.baseUrl || '',
-    config: cfg,
+    config: { ...cfg, chromeSigs: [...cfg.chromeSigs] },
     entries: /** @type {string[]} */ ([]),
     states: /** @type {Record<string, any>} */ ({}),
     transitions: /** @type {Record<string, any>} */ ({}),
@@ -73,7 +79,12 @@ export function buildGraph(traces, config = {}) {
       const to = p.after || p.from;
       const toFull = p.afterFull || p.fromFull;
       cur = to; curFull = toFull;
-      if (p.type === 'input' && to === p.from) return; // typing that changes nothing is not a transition
+      if (p.type === 'input' && to === p.from) {
+        // Typing that changes nothing is not a transition, but the tester did use that field:
+        // the walk remembers it, so a form field counts as tested and a journey step "fill in Name" can be met.
+        if (walk) (walk.typed || (walk.typed = [])).push({ at: walk.steps.length, state: p.from, label: p.label });
+        return;
+      }
       const id = 't_' + hash([p.from, p.key, to].join('|'));
       let t = g.transitions[id];
       if (!t) {
@@ -130,7 +141,7 @@ export function buildGraph(traces, config = {}) {
         const known = st && st.actions.find((a) => a.key === base);
         const verb = { click: '', change: 'Change ', input: 'Type in ' }[ev.type] ?? '';
         pend = {
-          from, fromFull, ctx: st ? st.context.keys : [], key, type: ev.type, region: ev.el?.region, role: ev.el?.role || 'nav', selector: ev.el?.selector || '',
+          from, fromFull, ctx: st ? st.context.keys : [], key, type: ev.type, region: known?.region || ev.el?.region, // `known` carries the learned region role: ev.el?.role || 'nav', selector: ev.el?.selector || '',
           label: ev.label || verb + (known?.label || ev.el?.name || ev.el?.role || ev.type),
           requests: [], httpErrors: [], errors: [], dialogs: [],
         };

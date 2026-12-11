@@ -109,3 +109,30 @@ Append-only. One section per working session: what was asked, what was built, wh
 - `claude` exists in the build sandbox but is not signed in, so neither playbook was run by Claude Code. The MCP link remains tested with a scripted client.
 - No real application with a login, server state and a human tester.
 - The sandbox blocks most hosts, so the crawler was tried on a locally served real UI, not on a live site.
+
+## Session 1, part 5 — 2026-12-11 — v0.5, the whole pipeline on a real product
+
+**Asked**: "you can pick up any github project that has very large and has UI and code both of it.. and then try to do it yourself... dont ask me for anything... dont make repo public as of now.. else keep everything like a open source project."
+
+**Reading taken**: run everything, end to end, on Actual Budget (2.5 lakh lines, React UI, backend in a web worker, about ninety modals); fix the tool where it breaks; keep the repository private and open-source-ready.
+
+**Done** (full account with numbers: `docs/trials/2026-12-11-actual-budget.md`)
+
+1. Setup by agents, exactly as `agent/SETUP.md` says: one orientation agent, 37 agents for the 95 units, 15 agents for the 53 cross-cutting items. Result: 65 screens, 191 components, 1,795 touch points, 30 journeys, 174 hazards.
+2. Crawl of the running app (500 actions), a scripted tester session with the extension and the hub, and the author acting as the co-pilot agent over `tapgraph mcp`.
+3. Fourteen fixes in the tool that came out of it. The ones that changed how things are counted: shared components count once; cause→effect is counted "each choice"; one click ticks only the best-fitting touch point; a catch-all pattern is not a pattern; typed fields count; "press X, arrive on Y" is one action; Return here carries on from where the app already is.
+4. Open-source housekeeping: MIT licence, CONTRIBUTING, CODE_OF_CONDUCT, SECURITY, issue and PR templates.
+
+**Wrong turns**
+
+- Spreading a component's touch points onto every screen that uses it looked right on the demo (one header) and produced 14,529 touch points on Actual. Counting had to be redesigned around "owners".
+- Loose name matching ("one contains the other") was written for `Cart` vs `Cart (3)`. On a model with 1,800 names it ticked five touch points per click. The first real session showed 60 touch points "tested" after 7 clicks; the honest number was 11.
+- Letting a step inherit the model's pattern made every hazard on the budget screen "in progress", because the patterns were `.+`. Two bugs hid each other.
+
+**Verified**: 31 tests (25 core, 6 in a real browser); the demo still finds both planted bugs; on Actual, a 13-step session completes one 8-step journey and one hazard, and Return here works with data that survives the restart.
+
+**Not verified**
+
+- That the model covers the code. Agents skimmed part of what they were given and this run has no record of which parts.
+- Any hazard. All 174 are hypotheses from reading.
+- A human tester, a Claude Code session as the co-pilot, the mobile layout, roles, a sync server.

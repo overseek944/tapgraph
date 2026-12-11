@@ -1,12 +1,21 @@
 // @ts-check
 /**
  * The expected model: what an agent that read the CODEBASE says should exist
- * (screens, touch points, journeys, hazards). See docs/EXPECTED-MODEL.md.
+ * (screens, shared components, touch points, journeys, hazards). See docs/EXPECTED-MODEL.md.
  *
  * It is a prior, never proof. It gives the map a denominator ("140 screens
  * exist, testers have seen 37") and tells testers which SEQUENCES matter,
  * because the code shows which actions write state that other screens read.
  * Only what was observed in a running browser counts as seen or tested.
+ *
+ * Sizes this file is written for (measured on a 2.5-lakh-line product): 65 screens,
+ * 190 shared components, 2,000 distinct touch points, 55 pieces of shared state.
+ * Two rules keep the scenario list finite AND finishable at that size:
+ *   - a shared component's touch point is ONE scenario, not one per screen it appears on;
+ *   - cause→effect is counted "each choice", not "all pairs": every action that changes a
+ *     piece of state must be followed by a look at SOME place that shows it, and every place
+ *     that shows it must be looked at after SOME action that changes it. The full pair count
+ *     is reported as a number, not as a to-do list.
  */
 import { normName } from './fingerprint.js';
 
@@ -16,26 +25,61 @@ const PARAM = /^(:[\w-]+|\[[^\]]+\]|\{[^}]+\}|\*|<[^>]+>|\$[\w-]+)$/;
 export function normRoute(route) {
   const r = String(route || '/').trim();
   const hashIdx = r.indexOf('#');
-  const norm = (p) => p.split('?')[0].split('/').map((s) => (PARAM.test(s) || /^\d+$/.test(s) ? ':id' : s)).join('/').replace(/(.)\/$/, '$1') || '/';
+  const norm = (p) => p.split('?')[0].split('/').map((s, i, all) => (s === '*' && i === all.length - 1 ? '*' : PARAM.test(s) || /^\d+$/.test(s) ? ':id' : s)).join('/').replace(/(.)\/$/, '$1') || '/';
   if (hashIdx < 0) return norm(r);
   const path = norm(r.slice(0, hashIdx) || '/'); const hash = norm(r.slice(hashIdx + 1).replace(/^!/, ''));
   return hash === '/' ? path : (path === '/' ? '' : path) + '#' + hash;
 }
 
-const loose = (s) => normName(String(s || '').replace(/\(any of \d+\)/i, '')).toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
+const loose = (s) => normName(String(s || '').replace(/\(any of \d+\)/i, '').replace(/^(Change|Type in) /, '')).toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
+const looseEq = (a, b) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));
+/**
+ * How well a recorded label fits a touch-point name: 1 = the same words, below 1 = one contains the other
+ * as whole words ("Cart" in "Cart #" = 0.67), 0 = unrelated. "Budget" does not fit "Rename budget" well
+ * enough to count, and never beats an exact name on the same screen.
+ */
+const fit = (l, n) => {
+  if (!l || !n) return 0;
+  if (l === n) return 1;
+  const [a, b] = l.length < n.length ? [l, n] : [n, l];
+  return (' ' + b + ' ').includes(' ' + a + ' ') ? a.length / b.length : 0;
+};
+const MIN_FIT = 0.5;
+/** keep only the best-fitting candidates */
+const best = (scored) => { const top = Math.max(0, ...scored.map((x) => x.score)); return top >= MIN_FIT ? scored.filter((x) => x.score === top).map((x) => x.x) : []; };
+
+const PROBES = ['\u0001zq', 'Save', '7'];
+const broadCache = new Map();
+/** A pattern such as ".+" says nothing: it would tick its touch point on every click. Such patterns only match repeated rows. */
+export const broadPattern = (p) => {
+  if (!broadCache.has(p)) { let b = false; try { const r = new RegExp(p, 'i'); b = PROBES.every((x) => r.test(x)); } catch { /* invalid: never matches */ } broadCache.set(p, b); }
+  return broadCache.get(p);
+};
+const ROW = /\(any of \d+\)/i;
+const patternHit = (label, tp) => {
+  if (!tp || typeof tp !== 'object' || !tp.pattern) return false;
+  if (broadPattern(tp.pattern)) return ROW.test(label);
+  try { return new RegExp(tp.pattern, 'i').test(label); } catch { return false; }
+};
+
 /**
  * Does a recorded label match a touch point from the code model?
  * `tp` is a name, or an object {name|touch, pattern?}. Use `pattern` (a regex on the recorded label)
  * for data-driven controls whose text the code cannot know, e.g. a product link: "any of \\d+".
  */
-export const sameTouch = (label, tp) => {
-  const name = typeof tp === 'string' ? tp : tp?.name || tp?.touch;
-  if (tp && typeof tp === 'object' && tp.pattern) { try { if (new RegExp(tp.pattern, 'i').test(label)) return true; } catch { /* bad regex in model */ } }
-  const a = loose(label); const b = loose(name);
-  return !!a && !!b && (a === b || a.includes(b) || b.includes(a));
-};
+export const sameTouch = (label, tp) => patternHit(label, tp) || fit(loose(label), loose(typeof tp === 'string' ? tp : tp?.name || tp?.touch)) >= MIN_FIT;
 
-const routeMatches = (stateRoute, modelRoute) => stateRoute === modelRoute || stateRoute.replace(/^#/, '') === modelRoute.replace(/^#/, '');
+const sameRoute = (stateRoute, modelRoute) => stateRoute === modelRoute || stateRoute.replace(/^#/, '') === modelRoute.replace(/^#/, '');
+/** A model pattern also covers literal URLs: /accounts/:id matches /accounts/onbudget; a trailing * matches any depth. */
+const patternMatches = (stateRoute, modelRoute) => {
+  const a = stateRoute.replace(/^#/, '').split('/'); const b = modelRoute.replace(/^#/, '').split('/');
+  const open = b[b.length - 1] === '*';
+  if (open) b.pop();
+  if (open ? a.length < b.length : a.length !== b.length) return false;
+  return b.every((seg, i) => seg === ':id' || seg === a[i]);
+};
+/** is this state inside the dialog the model says the control lives in? (no dialog in the model = anywhere) */
+const inDialog = (state, tp) => !tp || !tp.dialog || looseEq(loose(state.dialog || ''), loose(tp.dialog));
 
 /** @param {any} m @param {{partial?:boolean}} [opts] partial: a per-unit part file, which may refer to screens defined in other parts */
 export function validateModel(m, opts = {}) {
@@ -51,6 +95,7 @@ export function validateModel(m, opts = {}) {
   for (const c of m?.components || []) {
     if (!c.id || !(c.usedBy === 'all' || Array.isArray(c.usedBy))) errors.push(`component needs id and usedBy (list of screen ids, or "all"): ${c.id || '?'}`);
     if (!opts.partial && Array.isArray(c.usedBy)) for (const sid of c.usedBy) if (!ids.has(sid)) errors.push(`component ${c.id}: unknown screen "${sid}"`);
+    for (const t of c.touchpoints || []) if (!t.name) errors.push(`touch point without name in component ${c.id}`);
   }
   for (const kind of ['journeys', 'hazards']) {
     for (const j of m?.[kind] || []) {
@@ -62,109 +107,273 @@ export function validateModel(m, opts = {}) {
   return errors;
 }
 
-/** Deterministic merge of per-module part files written by the setup agent. Later parts win on conflicts. */
-export function mergeModels(parts) {
+/**
+ * Deterministic merge of per-unit part files written by the setup agent. Later parts win on conflicts.
+ * @param {any[]} parts @param {{warnings?:string[]}} [opts] pass an array to collect what was dropped or looks wrong
+ */
+export function mergeModels(parts, opts = {}) {
+  const warn = (m) => { if (opts.warnings) opts.warnings.push(m); };
   const out = { version: 1, app: {}, screens: [], components: [], state: [], journeys: [], hazards: [] };
   for (const p of parts) {
     Object.assign(out.app, p.app || {});
+    // what the setup agent says it did not read, and routes it decided are not screens: kept, so the gaps are on record
+    for (const k of ['notRead', 'notScreens']) if (Array.isArray(p[k]) && p[k].length) out[k] = [...(out[k] || []), ...p[k]];
     for (const key of ['screens', 'components', 'state', 'journeys', 'hazards']) {
       for (const item of p[key] || []) {
         const i = out[key].findIndex((x) => x.id === item.id);
-        if (i < 0) out[key].push(item);
-        else if (key === 'screens') {
-          const tps = [...(out[key][i].touchpoints || [])];
-          for (const t of item.touchpoints || []) if (!tps.some((x) => loose(x.name) === loose(t.name))) tps.push(t);
-          out[key][i] = { ...out[key][i], ...item, touchpoints: tps };
+        if (i < 0) { out[key].push({ ...item }); continue; }
+        const old = out[key][i];
+        if (key === 'screens' || key === 'components') {
+          // several units describe the same screen: unite what they found
+          const tps = [...(old.touchpoints || [])];
+          for (const t of item.touchpoints || []) if (!tps.some((x) => loose(x.name) === loose(t.name) && (x.dialog || '') === (t.dialog || ''))) tps.push(t);
+          const uni = (f) => { const seen = new Set(); return [...(old[f] || []), ...(item[f] || [])].filter((v) => { const k = f === 'variants' ? loose(v) : v; if (seen.has(k)) return false; seen.add(k); return true; }); };
+          out[key][i] = { ...old, ...item, touchpoints: tps, reads: uni('reads'), ...(old.variants || item.variants ? { variants: uni('variants') } : {}), ...(old.roles || item.roles ? { roles: uni('roles') } : {}),
+            ...(key === 'components' && old.usedBy !== 'all' && item.usedBy !== 'all' ? { usedBy: uni('usedBy') } : key === 'components' ? { usedBy: 'all' } : {}),
+            source: [...new Set([...[old.source || []].flat(), ...[item.source || []].flat()])] };
+        } else if (key === 'state') {
+          out[key][i] = { ...old, ...item, note: [old.note, item.note].filter(Boolean).filter((x, n, a) => a.indexOf(x) === n).join(' | ') };
         } else out[key][i] = item;
       }
     }
   }
-  // Shared components (header, a dialog used on twenty screens) are described once and
-  // spread onto every screen that uses them.
+  // Parts are written hours apart by agents that cannot see each other's ids: a component may name a
+  // screen nobody declared. Drop those references and report them, instead of failing the whole merge.
+  const known = new Set(out.screens.map((s) => s.id));
   for (const c of out.components) {
-    const targets = c.usedBy === 'all' ? out.screens : out.screens.filter((s) => (c.usedBy || []).includes(s.id));
-    for (const s of targets) {
-      s.touchpoints = s.touchpoints || [];
-      for (const t of c.touchpoints || []) if (!s.touchpoints.some((x) => loose(x.name) === loose(t.name))) s.touchpoints.push({ ...t, from: c.id });
-      for (const r of c.reads || []) { s.reads = s.reads || []; if (!s.reads.includes(r)) s.reads.push(r); }
-    }
+    if (!Array.isArray(c.usedBy)) continue;
+    const missing = c.usedBy.filter((id) => !known.has(id));
+    if (missing.length) { warn(`component ${c.id}: usedBy names unknown screens ${missing.join(', ')} (dropped)`); c.usedBy = c.usedBy.filter((id) => known.has(id)); }
+    if (!c.usedBy.length) warn(`component ${c.id}: not attached to any screen; its ${(c.touchpoints || []).length} touch points will not appear in scenarios`);
   }
   return out;
 }
 
 /**
- * Cause → effect checks, generated mechanically from the model: for every touch point that
- * WRITES a piece of state and every OTHER screen that READS it, one scenario
- * "do the action, then open that screen and check it shows the change".
- * Together with touch points, journeys and hazards this is the finite, explicit list of
- * scenarios for the app: it can reach 100%, and every entry says why it exists.
+ * Index a model for matching against runtime states.
+ * An OWNER is where a touch point lives: a screen, or a shared component (counted once, wherever it appears).
  */
-export function effectScenarios(model) {
-  const out = new Map();
-  const screens = model?.screens || [];
-  for (const s of screens) {
-    for (const tp of s.touchpoints || []) {
-      for (const st of tp.writes || []) {
-        for (const r of screens) {
-          if (r.id === s.id || !(r.reads || []).includes(st)) continue;
-          const id = `effect:${s.id}:${loose(tp.name)}>${r.id}`;
-          const e = out.get(id);
-          if (e) { if (!e.states.includes(st)) e.states.push(st); continue; }
-          out.set(id, {
-            id, kind: 'effect', name: `${tp.name} on ${s.name || s.id}, then check ${r.name || r.id}`, states: [st],
-            steps: [{ screen: s.id, touch: tp.name, pattern: tp.pattern }, { screen: r.id }],
-          });
-        }
-      }
-    }
-  }
-  return [...out.values()].map((e) => {
-    const [a, b] = e.steps.map((x) => screens.find((s) => s.id === x.screen));
-    return { ...e, why: `“${e.steps[0].touch}” changes ${e.states.join(', ')}, which ${b.name || b.id} shows`, watch: `${b.name || b.id} reflects what you just did on ${a.name || a.id}` };
-  });
-}
-
-/** Screens (by name) that show state this touch point changes: "pressing this may also affect…" */
-export function affectedBy(model, screenIds, tp) {
-  const out = [];
-  for (const r of model?.screens || []) {
-    if (screenIds.includes(r.id)) continue;
-    if ((tp.writes || []).some((st) => (r.reads || []).includes(st))) out.push(r.name || r.id);
-  }
-  return out;
-}
-
-/** Index a model for matching against runtime states. */
 export function indexModel(model) {
-  const screens = (model?.screens || []).map((s) => ({ ...s, _route: normRoute(s.route) }));
+  // `route` plus optional `routes` (aliases: the same screen under several URLs)
+  const screens = (model?.screens || []).map((s) => ({ ...s, _route: normRoute(s.route), _routes: [s.route, ...(s.routes || [])].map(normRoute) }));
   const byId = new Map(screens.map((s) => [s.id, s]));
+  const allIds = screens.map((s) => s.id);
+  const prep = (tp) => ({ ...tp, _loose: loose(tp.name) });
+  const comps = (model?.components || []).map((c) => ({ id: c.id, name: c.name || c.id, kind: 'component', screens: c.usedBy === 'all' ? allIds : (c.usedBy || []).filter((id) => byId.has(id)), dialog: c.dialog || null, roles: [], reads: c.reads || [], tps: (c.touchpoints || []).map((t) => prep({ ...t, ...(c.dialog && !t.dialog ? { dialog: c.dialog } : {}) })) }));
+  // A screen file is often a thin wrapper, and the agent that read it lists controls that really live in a
+  // component read by someone else. The same name in the same dialog is the same control: the component keeps it.
+  const inComp = new Map(allIds.map((id) => [id, new Set()]));
+  for (const c of comps) for (const sid of c.screens) for (const t of c.tps) inComp.get(sid).add(t._loose + '\u0001' + (t.dialog || ''));
+  const owners = [
+    ...screens.map((s) => ({ id: s.id, name: s.name || s.id, kind: 'screen', screens: [s.id], dialog: null, roles: s.roles || [], reads: s.reads || [], tps: (s.touchpoints || []).filter((t) => !t.from).map(prep).filter((t) => !inComp.get(s.id).has(t._loose + '\u0001' + (t.dialog || ''))) })),
+    ...comps,
+  ].filter((o) => o.screens.length);
+  /** screen id -> every touch point a tester can meet there, with its owner */
+  const onScreen = new Map(allIds.map((id) => [id, []]));
+  for (const o of owners) for (const sid of o.screens) for (const tp of o.tps) onScreen.get(sid).push({ tp, owner: o });
+  const readers = new Map(); // state id -> owners that show it
+  for (const o of owners) for (const st of new Set(o.reads)) readers.set(st, [...(readers.get(st) || []), o]);
+
+  const cache = new Map();
+  const screensForRoute = (route) => {
+    if (cache.has(route)) return cache.get(route);
+    const exact = screens.filter((s) => s._routes.some((r) => sameRoute(route, r)));
+    const hit = exact.length ? exact : screens.filter((s) => s._routes.some((r) => patternMatches(route, r)));
+    cache.set(route, hit);
+    return hit;
+  };
+  /** model touch points that a recorded action (label, from-state) performs */
+  const touched = (label, state) => {
+    const l = loose(label); const scored = [];
+    const weak = [];
+    for (const s of screensForRoute(state.route)) for (const x of onScreen.get(s.id) || []) {
+      if (!inDialog(state, x.tp)) continue;
+      const f = fit(l, x.tp._loose);
+      if (f >= MIN_FIT) scored.push({ x, score: f });
+      else if (patternHit(label, x.tp)) { if (broadPattern(x.tp.pattern)) weak.push(x); else scored.push({ x, score: 0.99 }); }
+    }
+    // inside a dialog, a control the model places in that dialog beats a same-named one outside
+    const scoped = (list) => { const exact = state.dialog ? list.filter((x) => x.tp.dialog) : list.filter((x) => !x.tp.dialog); return exact.length ? exact : list; };
+    // one click is one control: only the best-fitting name counts ("Budget" is not "Rename budget")
+    const inScope = scoped(scored.map((c) => c.x));
+    const hits = best(scored.filter((c) => inScope.includes(c.x)));
+    if (hits.length) return hits;
+    // "any row" touch points: only when exactly one of them could be meant, otherwise it is a guess
+    const w = scoped(weak);
+    return new Set(w.map((x) => x.owner.id + '\u0001' + x.tp._loose)).size === 1 ? w : [];
+  };
   return {
-    screens, byId,
-    screensForRoute: (route) => screens.filter((s) => routeMatches(route, s._route)),
+    model, screens, byId, owners, onScreen, readers, screensForRoute, touched,
+    on: (route, screenId) => screensForRoute(route).some((s) => s.id === screenId),
     sequences: [
       ...(model?.hazards || []).map((h) => ({ ...h, kind: 'hazard' })),
       ...(model?.journeys || []).map((j) => ({ ...j, kind: 'journey' })),
-      ...effectScenarios(model),
     ],
   };
 }
 
-/** Does transition t (in graph g) perform model step {screen, touch?}? A step without touch means "arrive on that screen". */
-export function stepMatches(g, t, step, idx) {
-  const screen = idx.byId.get(step.screen);
-  if (!screen) return false;
-  if (!step.touch && !step.pattern) return routeMatches(g.states[t.to].route, screen._route);
-  return routeMatches(g.states[t.from].route, screen._route) && sameTouch(t.label, step);
+/** model touch points a journey/hazard step {screen, touch, dialog?} refers to (by name, on that screen or a component shown there) */
+export function resolveStep(idx, step) {
+  const want = loose(step.touch); if (!want) return [];
+  const all = best((idx.onScreen.get(step.screen) || []).filter((x) => !step.dialog || looseEq(loose(step.dialog), loose(x.tp.dialog || ''))).map((x) => ({ x, score: fit(x.tp._loose, want) })));
+  // a step that names no dialog means the control on the page itself, when there is one
+  const plain = step.dialog ? all : all.filter((x) => !x.tp.dialog);
+  return plain.length ? plain : all;
 }
 
-/** How many leading steps of `seq` appear, in order, in one walk (list of transition ids). */
-export function progressIn(g, steps, seq, idx) {
-  let n = 0;
-  for (const id of steps) {
-    if (n >= seq.steps.length) break;
-    if (stepMatches(g, g.transitions[id], seq.steps[n], idx)) n++;
+/**
+ * Does transition t (in graph g) perform model step {screen, touch?, dialog?, pattern?}? A step without touch means "arrive on that screen".
+ * A step that names a model touch point matches exactly when the action is that touch point (so the
+ * touch point's `pattern` and dialog apply). A step whose words the model does not know goes by those words.
+ */
+export function stepMatches(g, t, step, idx) {
+  if (!idx.byId.has(step.screen)) return false;
+  if (!step.touch && !step.pattern) return idx.on(g.states[t.to].route, step.screen);
+  const from = g.states[t.from];
+  const onIt = idx.on(from.route, step.screen);
+  const want = resolveStep(idx, step);
+  // a control in a shared component (a modal, the sidebar) is the same control on every screen that shows it
+  if (want.length && idx.touched(t.label, from).some((h) => want.some((w) => w.tp === h.tp && (onIt || h.owner.kind === 'component')))) return true;
+  if (!onIt) return false;
+  if (step.pattern && patternHit(t.label, step) && inDialog(from, step)) return true;
+  return !want.length && fit(loose(t.label), loose(step.touch)) >= MIN_FIT && inDialog(from, step);
+}
+
+/**
+ * Things that are valid but will probably never match at runtime. Warnings, not errors.
+ * @param {any} model a merged model @param {Set<string>} [only] limit the step checks to these journey/hazard ids
+ */
+export function lintModel(model, only) {
+  const idx = indexModel(model); const out = [];
+  for (const kind of ['journeys', 'hazards']) {
+    for (const j of model?.[kind] || []) {
+      if (only && !only.has(j.id)) continue;
+      (j.steps || []).forEach((st, n) => {
+        if (!st.touch || !idx.byId.has(st.screen) || st.pattern) return;
+        if (!resolveStep(idx, st).length) out.push(`${kind} ${j.id} step ${n + 1}: "${st.touch}" is not a touch point the model has on screen ${st.screen}${st.dialog ? ` in dialog "${st.dialog}"` : ''}; it can only match a control with those exact words`);
+      });
+    }
   }
+  if (only) return out;
+  const broad = idx.owners.flatMap((o) => o.tps.filter((t) => t.pattern && broadPattern(t.pattern)).map((t) => `${o.id}: ${t.name}`));
+  if (broad.length) out.push(`${broad.length} touch points have a pattern that matches any text (such as ".+"). They only match repeated rows, and only when one such touch point is on the screen. Give a narrower pattern where the text has a shape (a number, a date): ${broad.slice(0, 6).join('; ')}${broad.length > 6 ? '; ...' : ''}`);
+  // the same name in several components on one screen (a wide and a narrow menu, an old and a new sidebar): one click ticks all of them
+  const twins = new Map();
+  for (const [sid, list] of idx.onScreen) { const seen = new Map(); for (const x of list) { const k = x.tp._loose + '\u0001' + (x.tp.dialog || ''); seen.set(k, (seen.get(k) || new Set()).add(x.owner.id)); } for (const [k, os] of seen) if (os.size > 1) twins.set(k + [...os].sort().join(), `"${k.split('\u0001')[0]}" in ${[...os].sort().join(', ')}`); }
+  if (twins.size) out.push(`${twins.size} touch-point names exist in more than one place on the same screen, so one click counts for each of them: ${[...twins.values()].slice(0, 5).join('; ')}${twins.size > 5 ? '; ...' : ''}`);
+  const byRoute = new Map();
+  for (const s of idx.screens) for (const r of new Set(s._routes)) byRoute.set(r, [...(byRoute.get(r) || []), s.id]);
+  for (const [r, ids] of byRoute) if (ids.length > 1) out.push(`screens ${ids.join(', ')} share the route ${r}: a tester on that URL counts for all of them (if they are layouts of one screen, make them one screen with variants)`);
+  const states = new Set((model?.state || []).map((x) => x.id));
+  const used = new Set(idx.owners.flatMap((o) => [...o.reads, ...o.tps.flatMap((t) => t.writes || [])]));
+  const unknown = [...used].filter((x) => !states.has(x));
+  if (unknown.length) out.push(`${unknown.length} state ids are used in reads/writes but not described under "state": ${unknown.slice(0, 8).join(', ')}${unknown.length > 8 ? ', ...' : ''}`);
+  return out;
+}
+
+/**
+ * How many leading steps of `seq` appear, in order, in one walk (list of transition ids).
+ * `typed` is the walk's record of fields typed into ({at, state, label}); they can meet a step too.
+ * A step that only says "arrive on X" is met by the action that took the tester there.
+ */
+export function progressIn(g, steps, seq, idx, typed = []) {
+  let n = 0; let ti = 0;
+  const isTouch = (st) => !!(st && (st.touch || st.pattern));
+  const arrive = (stateId) => { while (n < seq.steps.length && !isTouch(seq.steps[n]) && idx.on(g.states[stateId].route, seq.steps[n].screen)) n++; };
+  const tryTyped = (upTo) => {
+    for (; ti < typed.length && typed[ti].at <= upTo; ti++) {
+      if (n < seq.steps.length && isTouch(seq.steps[n]) && stepMatches(g, { from: typed[ti].state, to: typed[ti].state, label: typed[ti].label }, seq.steps[n], idx)) n++;
+    }
+  };
+  steps.forEach((id, i) => {
+    tryTyped(i);
+    if (n >= seq.steps.length) return;
+    const t = g.transitions[id];
+    if (!stepMatches(g, t, seq.steps[n], idx)) return;
+    const touch = isTouch(seq.steps[n]);
+    n++;
+    if (touch) arrive(t.to);
+  });
+  tryTyped(Infinity);
   return n;
+}
+
+const wKey = (owner, tp, st) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog || ''}\u0001${st}`;
+const rKey = (st, owner) => `${st}\u0001${owner.id}`;
+
+/**
+ * The cause→effect plan: for each piece of state, who changes it and who shows it.
+ *   causes  : one per (touch point, state it writes) that has a reader elsewhere
+ *   effects : one per (state, owner that shows it) that has a writer elsewhere
+ */
+export function effectPlan(idx) {
+  const causes = []; const effects = []; let pairs = 0;
+  const writersOf = new Map();
+  for (const o of idx.owners) for (const tp of o.tps) for (const st of new Set(tp.writes || [])) writersOf.set(st, [...(writersOf.get(st) || []), { owner: o, tp }]);
+  for (const [st, ws] of writersOf) {
+    const rs = idx.readers.get(st) || [];
+    for (const w of ws) {
+      const others = rs.filter((r) => r.id !== w.owner.id);
+      if (!others.length) continue;
+      pairs += others.length;
+      causes.push({ key: wKey(w.owner, w.tp, st), state: st, owner: w.owner, tp: w.tp, readers: others });
+    }
+    for (const r of rs) if (ws.some((w) => w.owner.id !== r.id)) effects.push({ key: rKey(st, r), state: st, owner: r });
+  }
+  return { causes, effects, pairs };
+}
+
+/** A flat, readable list of the cause scenarios (handy for small models and tests). */
+export function effectScenarios(model) {
+  const idx = indexModel(model);
+  return effectPlan(idx).causes.map((c) => ({
+    id: `effect:${c.owner.id}:${c.tp._loose}>${c.state}`, kind: 'effect', states: [c.state],
+    name: `${c.tp.name} on ${c.owner.name}, then check ${c.readers.map((r) => r.name).slice(0, 3).join(' or ')}`,
+    why: `“${c.tp.name}” changes ${c.state}, which ${c.readers.map((r) => r.name).slice(0, 3).join(', ')}${c.readers.length > 3 ? ` and ${c.readers.length - 3} more` : ''} show${c.readers.length === 1 ? 's' : ''}`,
+  }));
+}
+
+/** Screens and shared components (by name) that show state this touch point changes: "pressing this may also change…" */
+export function affectedBy(idx, ownerId, tp) {
+  const out = [];
+  for (const st of tp.writes || []) for (const r of idx.readers.get(st) || []) if (r.id !== ownerId && !out.includes(r.name)) out.push(r.name);
+  return out;
+}
+
+/**
+ * Walk recorded sessions once and work out which cause and effect scenarios they completed.
+ * A cause is ARMED when a tester performs a touch point that writes state; it is completed when the
+ * session then lands where another owner shows that state (which also completes that effect).
+ * @param {{g:any, steps:string[]}[]} walks
+ * @returns {{doneCause:Set<string>, doneEffect:Set<string>, open:any[]}} open = causes still armed at the end of the last walk
+ */
+export function effectCoverage(walks, idx, plan = effectPlan(idx)) {
+  const causeByKey = new Map(plan.causes.map((c) => [c.key, c]));
+  const doneCause = new Set(); const doneEffect = new Set();
+  let open = /** @type {any[]} */ ([]);
+  for (const { g, steps } of walks) {
+    const armed = new Map(); // state id -> Map<cause key, cause>
+    for (const id of steps) {
+      const t = g.transitions[id]; const from = g.states[t.from]; const to = g.states[t.to];
+      for (const { tp, owner } of idx.touched(t.label, from)) {
+        for (const st of new Set(tp.writes || [])) {
+          const c = causeByKey.get(wKey(owner, tp, st));
+          if (c) { if (!armed.has(st)) armed.set(st, new Map()); armed.get(st).set(c.key, c); }
+        }
+      }
+      if (!armed.size) continue;
+      const here = new Set(idx.screensForRoute(to.route).map((s) => s.id));
+      for (const [st, causes] of armed) {
+        for (const r of idx.readers.get(st) || []) {
+          if (!r.screens.some((sid) => here.has(sid)) || (r.dialog && !inDialog(to, { dialog: r.dialog }))) continue;
+          for (const [k, c] of causes) if (c.owner.id !== r.id) { doneCause.add(k); doneEffect.add(rKey(st, r)); causes.delete(k); }
+        }
+        if (!causes.size) armed.delete(st);
+      }
+    }
+    open = [...armed.values()].flatMap((m) => [...m.values()]);
+  }
+  return { doneCause, doneEffect, open };
 }
 
 /**
@@ -176,24 +385,35 @@ export function progressIn(g, steps, seq, idx) {
 export function compareExpected(graphs, model, opts = {}) {
   const by = opts.testedBy || ['manual', 'playwright'];
   const idx = indexModel(model);
-  const tested = (sources) => by.some((s) => sources[s] > 0);
+  const walks = graphs.flatMap((g) => g.walks.filter((w) => by.includes(w.source)).map((w) => ({ g, w, steps: w.steps })));
+  const roleHit = (role, w) => role === '' || (w.role || '').toLowerCase() === role.toLowerCase();
 
-  const screens = idx.screens.map((s) => {
-    let seen = false; let wasTested = false;
-    const tps = (s.touchpoints || []).map((tp) => ({ name: tp.name, pattern: tp.pattern, does: tp.does, seen: false, tested: false }));
-    for (const g of graphs) {
-      const states = Object.values(g.states).filter((st) => routeMatches(st.route, s._route));
-      if (!states.length) continue;
-      seen = true;
-      const ids = new Set(states.map((st) => st.id));
-      if (states.some((st) => by.some((src) => st.sources[src] > 0))) wasTested = true;
-      for (const tp of tps) {
-        if (states.some((st) => st.actions.some((a) => sameTouch(a.label, tp)))) tp.seen = true;
-        if (Object.values(g.transitions).some((t) => ids.has(t.from) && tested(t.sources) && sameTouch(t.label, tp))) { tp.seen = true; tp.tested = true; }
-      }
+  // What was observed: which model screens were reached, which touch points were on screen, which were used (and as whom).
+  const seenScreens = new Set(); const testedScreens = new Set();
+  const acts = new Set(); const done = new Map(); // owner+tp key -> Set<role>
+  const tk = (owner, tp) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog || ''}`;
+  for (const g of graphs) {
+    for (const st of Object.values(g.states)) {
+      const on = idx.screensForRoute(st.route);
+      for (const s of on) { seenScreens.add(s.id); if (by.some((src) => st.sources[src] > 0)) testedScreens.add(s.id); }
+      if (on.length) for (const a of st.actions) for (const { tp, owner } of idx.touched(a.label, st)) acts.add(tk(owner, tp));
     }
-    return { id: s.id, name: s.name || s.id, route: s._route, seen, tested: wasTested, touchpoints: tps };
+  }
+  for (const { g, w } of walks) {
+    for (const id of w.steps) {
+      const t = g.transitions[id];
+      for (const { tp, owner } of idx.touched(t.label, g.states[t.from])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); }
+    }
+    // fields the tester typed into (typing is not a transition, but the field was used)
+    for (const x of w.typed || []) for (const { tp, owner } of idx.touched(x.label, g.states[x.state])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); }
+  }
+  const rolesFor = (owner) => (owner.kind === 'screen' && owner.roles.length ? owner.roles : ['']);
+  const describe = (owner) => owner.tps.map((tp) => {
+    const k = tk(owner, tp); const roles = rolesFor(owner); const d = done.get(k);
+    return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
   });
+  const screens = idx.owners.filter((o) => o.kind === 'screen').map((o) => ({ id: o.id, name: o.name, route: idx.byId.get(o.id)._route, seen: seenScreens.has(o.id), tested: testedScreens.has(o.id), touchpoints: describe(o) }));
+  const components = idx.owners.filter((o) => o.kind === 'component').map((o) => ({ id: o.id, name: o.name, dialog: o.dialog, usedOn: o.screens.length, touchpoints: describe(o) }));
 
   const unexpected = [];
   for (const g of graphs) {
@@ -202,73 +422,71 @@ export function compareExpected(graphs, model, opts = {}) {
     }
   }
 
-  // Roles: a scenario on a screen that lists roles must be done once per role. Screens without roles count once.
-  const rolesOf = (screenId) => { const r = idx.byId.get(screenId)?.roles; return r && r.length ? r : ['']; };
-  const walks = graphs.flatMap((g) => g.walks.filter((w) => by.includes(w.source)).map((w) => ({ g, w })));
-  const roleHit = (role, w) => role === '' || (w.role || '').toLowerCase() === role.toLowerCase();
-
+  const rolesOfScreen = (screenId) => { const r = idx.byId.get(screenId)?.roles; return r && r.length ? r : ['']; };
   const sequences = idx.sequences.map((seq) => {
     let best = 0;
-    for (const { g, w } of walks) best = Math.max(best, progressIn(g, w.steps, seq, idx));
-    const roles = rolesOf(seq.steps[0].screen);
-    const doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && progressIn(g, w.steps, seq, idx) >= seq.steps.length));
+    for (const { g, w } of walks) best = Math.max(best, progressIn(g, w.steps, seq, idx, w.typed));
+    const roles = rolesOfScreen(seq.steps[0].screen);
+    const doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && progressIn(g, w.steps, seq, idx, w.typed) >= seq.steps.length));
     return { roles, doneRoles, id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
   });
 
-  for (const s of screens) {
-    const roles = rolesOf(s.id);
-    for (const tp of s.touchpoints) {
-      tp.roles = roles;
-      tp.doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && w.steps.some((id) => { const t = g.transitions[id]; return routeMatches(g.states[t.from].route, s.route) && sameTouch(t.label, tp); })));
-    }
-  }
   // Variants (empty / error / with data ...) cannot be recognised automatically; the tester ticks them in the side panel.
   const variants = idx.screens.flatMap((s) => (s.variants || []).map((v) => ({ screen: s.id, screenName: s.name || s.id, variant: v, seen: graphs.some((g) => (g.variantsSeen || []).some((x) => x.screen === s.id && x.variant === v && by.includes(x.source))) })));
-  const tps = screens.flatMap((s) => s.touchpoints);
+
+  const plan = effectPlan(idx);
+  const cov = effectCoverage(walks, idx, plan);
+  const causes = plan.causes.map((c) => ({ touch: c.tp.name, on: c.owner.name, state: c.state, readers: c.readers.map((r) => r.name), done: cov.doneCause.has(c.key) }));
+  const effects = plan.effects.map((e) => ({ state: e.state, on: e.owner.name, done: cov.doneEffect.has(e.key) }));
+
+  const tps = [...screens, ...components].flatMap((s) => s.touchpoints);
   const count = (list, f) => ({ total: list.length, done: list.filter(f).length });
   const seqDone = sequences.filter((s) => s.status === 'done').length;
+  const each = { total: causes.length + effects.length, done: causes.filter((c) => c.done).length + effects.filter((e) => e.done).length };
   return {
-    screens, unexpected, sequences, variants,
+    screens, components, unexpected, sequences, variants, causes, effects,
     summary: {
       screens: count(screens, (s) => s.tested), screensSeen: count(screens, (s) => s.seen),
       touchpoints: count(tps, (t) => t.tested),
       journeys: count(sequences.filter((s) => s.kind === 'journey'), (s) => s.status === 'done'),
       hazards: count(sequences.filter((s) => s.kind === 'hazard'), (s) => s.status === 'done'),
-      effects: count(sequences.filter((s) => s.kind === 'effect'), (s) => s.status === 'done'),
-      // every touch point + every cause→effect check + every journey + every risky sequence
+      // cause→effect, "each choice": every state-changing action checked somewhere, every place that shows state checked after some change
+      effects: each, causes: count(causes, (c) => c.done), effectPlaces: count(effects, (e) => e.done),
+      effectPairs: plan.pairs, // every action × every place that shows what it changes: a size, not a to-do list
       variants: count(variants, (v) => v.seen),
-      scenarios: { total: tps.length + sequences.length + variants.length, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length },
-      // the same list, counted once per role that can reach each scenario
-      matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length },
+      scenarios: { total: tps.length + sequences.length + variants.length + each.total, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length + each.done },
+      // the same list, with touch points and sequences owed once per role that can reach them
+      matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length + each.total, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length + each.done },
       roles: [...new Set(idx.screens.flatMap((s) => s.roles || []))],
     },
   };
 }
 
-export function gapsMarkdown(cmp) {
+export function gapsMarkdown(cmp, limit = 60) {
   const s = cmp.summary;
+  const cut = (items, f) => [...items.slice(0, limit).map(f), ...(items.length > limit ? [`- … and ${items.length - limit} more`] : [])];
   const L = ['# What the code says exists vs what testers have covered', '',
-    `- **Scenarios covered: ${s.scenarios.done}/${s.scenarios.total}** (touch points + cause→effect checks + journeys + risky sequences)`,
+    `- **Scenarios covered: ${s.scenarios.done}/${s.scenarios.total}** (touch points + cause→effect checks + screen variants + journeys + risky sequences)`,
     `- Screens tested: **${s.screens.done}/${s.screens.total}** (seen at runtime by anyone, crawler included: ${s.screensSeen.done})`,
-    `- Touch points tested: **${s.touchpoints.done}/${s.touchpoints.total}**`,
+    `- Touch points tested: **${s.touchpoints.done}/${s.touchpoints.total}** (a shared component's control counts once)`,
     `- Journeys completed: **${s.journeys.done}/${s.journeys.total}**`,
     `- Risky sequences (hazards) tried: **${s.hazards.done}/${s.hazards.total}**`,
-    `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}**`,
+    `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}** (${s.causes.done}/${s.causes.total} state-changing actions followed by a look at something that shows the change; ${s.effectPlaces.done}/${s.effectPlaces.total} places that show state looked at after a change). All action × place combinations: ${s.effectPairs.toLocaleString('en')}.`,
     `- Screen variants seen: **${s.variants.done}/${s.variants.total}**`,
     ...(s.roles.length ? [`- Counted per role (${s.roles.join(', ')}): **${s.matrix.done}/${s.matrix.total}**`] : []), ''];
-  const open = cmp.sequences.filter((q) => q.status !== 'done' && q.kind !== 'effect');
-  const effects = cmp.sequences.filter((q) => q.status !== 'done' && q.kind === 'effect');
-  if (open.length) L.push('## Sequences still to walk', '', ...open.map((q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}`), '');
-  if (effects.length) L.push('## Cause → effect checks still open', '', ...effects.map((q) => `- ${q.name}. ${q.why}`), '');
-  const perRole = [...cmp.screens.flatMap((x) => x.touchpoints.map((t) => ({ name: `${t.name} on ${x.name}`, roles: t.roles, doneRoles: t.doneRoles }))), ...cmp.sequences.map((q) => ({ name: q.name, roles: q.roles, doneRoles: q.doneRoles }))]
+  const open = cmp.sequences.filter((q) => q.status !== 'done');
+  if (open.length) L.push('## Sequences still to walk', '', ...cut(open, (q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}`), '');
+  const oc = cmp.causes.filter((c) => !c.done);
+  if (oc.length) L.push('## Actions that change something nobody has then looked at', '', ...cut(oc, (c) => `- ${c.touch} on ${c.on} changes \`${c.state}\`; then look at ${c.readers.slice(0, 3).join(' or ')}${c.readers.length > 3 ? ` (or ${c.readers.length - 3} others)` : ''}`), '');
+  const perRole = [...[...cmp.screens, ...cmp.components].flatMap((x) => x.touchpoints.map((t) => ({ name: `${t.name} on ${x.name}`, roles: t.roles, doneRoles: t.doneRoles }))), ...cmp.sequences.map((q) => ({ name: q.name, roles: q.roles, doneRoles: q.doneRoles }))]
     .filter((x) => x.roles[0] !== '' && x.doneRoles.length && x.doneRoles.length < x.roles.length);
-  if (perRole.length) L.push('## Done for some roles but not all', '', ...perRole.map((x) => `- ${x.name}: still to do as **${x.roles.filter((r) => !x.doneRoles.includes(r)).join(', ')}**`), '');
+  if (perRole.length) L.push('## Done for some roles but not all', '', ...cut(perRole, (x) => `- ${x.name}: still to do as **${x.roles.filter((r) => !x.doneRoles.includes(r)).join(', ')}**`), '');
   const unseenV = cmp.variants.filter((v) => !v.seen);
-  if (unseenV.length) L.push('## Screen variants nobody has ticked', '', ...unseenV.map((v) => `- ${v.screenName}: ${v.variant}`), '');
+  if (unseenV.length) L.push('## Screen variants nobody has ticked', '', ...cut(unseenV, (v) => `- ${v.screenName}: ${v.variant}`), '');
   const never = cmp.screens.filter((x) => !x.seen);
-  if (never.length) L.push('## Screens in the code that nobody has reached', '', ...never.map((x) => `- ${x.name} (${x.route})`), '');
-  const untested = cmp.screens.filter((x) => x.seen).flatMap((x) => x.touchpoints.filter((t) => !t.tested).map((t) => `- ${t.name} on ${x.name}${t.does ? ` — ${t.does}` : ''}`));
-  if (untested.length) L.push('## Touch points in the code that no tester has used', '', ...untested, '');
-  if (cmp.unexpected.length) L.push('## Seen at runtime but missing from the code model (update the model)', '', ...cmp.unexpected.map((u) => `- ${u.label} (${u.route})`), '');
+  if (never.length) L.push('## Screens in the code that nobody has reached', '', ...cut(never, (x) => `- ${x.name} (${x.route})`), '');
+  const untested = [...cmp.screens.filter((x) => x.seen), ...cmp.components].flatMap((x) => x.touchpoints.filter((t) => !t.tested).map((t) => `- ${t.name}${t.dialog ? ` (in “${t.dialog}”)` : ''} on ${x.name}${t.does ? ` — ${t.does}` : ''}`));
+  if (untested.length) L.push('## Touch points in the code that no tester has used', '', ...cut(untested, (x) => x), '');
+  if (cmp.unexpected.length) L.push('## Seen at runtime but missing from the code model (update the model)', '', ...cut(cmp.unexpected, (u) => `- ${u.label} (${u.route})`), '');
   return L.join('\n');
 }

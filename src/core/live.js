@@ -14,22 +14,27 @@
 import { stateOf, requestSig, DEFAULT_CONFIG } from './fingerprint.js';
 import { buildGraph } from './graph.js';
 import { analyze } from './coverage.js';
-import { indexModel, progressIn, sameTouch, stepMatches, affectedBy } from './expected.js';
+import { indexModel, progressIn, stepMatches, affectedBy, effectPlan, effectCoverage } from './expected.js';
 
 /** Precompute what does not change during a session. */
 export function prepare(map, model) {
   const a = map ? analyze(map) : null;
+  const idx = indexModel(model || { version: 1, screens: [] });
   return {
+    plan: effectPlan(idx),
     map: map || null,
     cfg: { ...DEFAULT_CONFIG, ...(map?.config || {}) },
     tested: new Set(a?.testedTransitions || []),
     uncoveredPairs: new Set(a?.uncoveredPairs || []),
     risky: new Set((a?.findings || []).flatMap((f) => f.transitions)),
-    idx: indexModel(model || { version: 1, screens: [] }),
+    idx,
     hasModel: !!(model && (model.screens || []).length),
     model: model || null,
   };
 }
+
+/** a screen the page gives no name to is shown as a URL; when the code model knows exactly one screen there, its name reads better */
+const nice = (label, modelScreens) => (/^[/#]/.test(label) && modelScreens.length === 1 && modelScreens[0].name ? label.replace(/^\S+/, modelScreens[0].name) : label);
 
 function lastSnapshot(trace) {
   for (let i = trace.events.length - 1; i >= 0; i--) {
@@ -47,6 +52,7 @@ export function advise(ctx, trace) {
   const { map, cfg, idx } = ctx;
   const sg = buildGraph([trace], cfg);
   const walk = sg.walks.flatMap((w) => w.steps);
+  const typed = []; { let off = 0; for (const w of sg.walks) { for (const x of w.typed || []) typed.push({ ...x, at: x.at + off }); off += w.steps.length; } }
   const mine = new Set(walk);
   const st = stateOf(snap, cfg);
   const last = walk[walk.length - 1] || null;
@@ -60,20 +66,23 @@ export function advise(ctx, trace) {
     const status = doneNow ? 'done' : known.some((t) => ctx.tested.has(t.id)) ? 'tested' : known.length ? 'crawled' : 'new';
     // tested somewhere, but never right after what you just did
     const seq = !!last && status === 'tested' && known.some((t) => ctx.uncoveredPairs.has(last + '>' + t.id) && !minePairs.has(last + '>' + t.id));
-    const code = modelScreens.flatMap((s) => s.touchpoints || []).find((tp) => sameTouch(a.label, tp));
+    const hit = idx.touched(a.label, st)[0]; // what the code model says this control is
+    const code = hit?.tp;
     return {
       key: a.key, label: a.label, role: a.role, region: a.region, status, seq,
       warn: known.some((t) => ctx.risky.has(t.id)) ? 'has misbehaved before' : undefined,
       does: code?.does, writes: code?.writes,
       // what else this may change: other screens that show the state it writes
-      affects: code ? affectedBy(ctx.model, modelScreens.map((s) => s.id), code) : [],
+      affects: hit ? affectedBy(idx, hit.owner.id, code) : [],
       match: { any: a.key.includes('|*'), role: a.role, name: snap.elements.find((e) => e.i === a.elIndex)?.name || '', struct: snap.elements.find((e) => e.i === a.elIndex)?.struct || '' },
     };
   });
 
   // Journeys and hazards from the code model, relative to this session.
   const sequences = idx.sequences.map((seq) => {
-    const done = progressIn(sg, walk, seq, idx);
+    let done = progressIn(sg, walk, seq, idx, typed);
+    // merely standing on a screen does not start a sequence: something has to have been pressed
+    if (done < seq.steps.length && !seq.steps.slice(0, done).some((s) => s.touch || s.pattern)) done = 0;
     const next = seq.steps[done];
     const nextScreen = next ? idx.byId.get(next.screen) : null;
     const here = !!next && modelScreens.some((s) => s.id === next.screen);
@@ -83,8 +92,24 @@ export function advise(ctx, trace) {
       next: next ? { screen: nextScreen?.name || next.screen, touch: next.touch || null, here } : null,
     };
   });
+  // Cause → effect: actions in this session that changed something the tester has not yet looked at elsewhere.
+  const armed = new Map();
+  for (const c of effectCoverage([{ g: sg, steps: walk }], idx, ctx.plan).open) {
+    const k = c.owner.id + '|' + c.tp._loose;
+    const e = armed.get(k) || armed.set(k, { touch: c.tp.name, on: c.owner.name, states: [], readers: [] }).get(k);
+    if (!e.states.includes(c.state)) e.states.push(c.state);
+    for (const r of c.readers) if (!e.readers.includes(r.name)) e.readers.push(r.name);
+  }
+  for (const [k, e] of armed) {
+    sequences.push({
+      id: 'effect:' + k, kind: 'effect', name: `${e.touch} on ${e.on}: check the effect`, priority: 'normal', total: 2, done: 1, status: 'in-progress',
+      why: `it changes ${e.states.join(', ')}`, watch: undefined,
+      next: { screen: e.readers.slice(0, 4).join(' or ') + (e.readers.length > 4 ? ` (or ${e.readers.length - 4} more)` : ''), touch: null, here: false },
+    });
+  }
   const kindRank = { hazard: 0, journey: 1, effect: 2 };
-  const rank = (q) => (q.status === 'in-progress' ? 0 : q.status === 'open' && q.next?.here ? 10 : q.status === 'open' ? 20 : 90) + kindRank[q.kind];
+  const prio = { critical: 0, high: 0, medium: 1, normal: 1, low: 2 };
+  const rank = (q) => (q.status === 'in-progress' ? 0 : q.status === 'open' && q.next?.here ? 10 : q.status === 'open' ? 20 : 90) + kindRank[q.kind] + (prio[q.priority] ?? 1) / 10 - (q.status === 'in-progress' && q.next?.here ? 0.5 : 0);
   sequences.sort((a, b) => rank(a) - rank(b));
 
   // What this session added on top of the team map.
@@ -97,8 +122,9 @@ export function advise(ctx, trace) {
   return {
     ready: true,
     screen: {
-      id: st.id, label: (map?.states[st.id] || sg.states[st.id])?.label || st.label, route: st.route, url: snap.url,
+      id: st.id, label: nice((map?.states[st.id] || sg.states[st.id])?.label || st.label, modelScreens), route: st.route, url: snap.url,
       known: !!map?.states[st.id], testedBefore: !!(map?.states[st.id] && ['manual', 'playwright'].some((s) => map.states[st.id].sources[s])),
+      dialog: st.dialog || null,
       inModel: modelScreens.map((s) => s.name || s.id), modelLoaded: ctx.hasModel,
       blocker: snap.blocker || null,
       // variants of this screen from the code model; the tester ticks the one in front of them
@@ -130,7 +156,7 @@ export function advise(ctx, trace) {
  * Unlike the graph, it keeps typing steps and notes, because a replay needs them.
  */
 export function timeline(ctx, trace) {
-  const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: ctx.map?.states[st.id]?.label || st.label, url: snap.url }; };
+  const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: ctx.map?.states[st.id]?.label || st.label, url: snap.url, route: st.route, dialog: st.dialog || null }; };
   const steps = []; let pend = null; let start = null; let lastSnap = null;
   for (const e of trace.events || []) {
     if (e.t === 'snapshot') lastSnap = e.snap;
@@ -151,6 +177,7 @@ export function timeline(ctx, trace) {
       if (e.status === 0 || e.status >= 400) pend.failed.push(`${sig} → ${e.status || 'failed'}`);
     } else if (e.t === 'error' && pend) pend.errors.push(e.message);
     else if (e.t === 'mark') steps.push({ note: true, label: e.label, ts: e.ts });
+    else if (e.t === 'reset') { steps.push({ note: true, label: 'Started over from the first page', ts: e.ts }); pend = null; lastSnap = null; }
   }
   for (const s of steps) if (!s.note && !s.to) s.to = s.from;
   return { startUrl: start?.url || trace.baseUrl, startLabel: start?.label || '', steps };

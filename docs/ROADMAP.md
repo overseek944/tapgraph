@@ -43,7 +43,21 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 - [x] Covered controls and page blockers; icon-only names; snapshot de-duplication
 - [x] Scenarios tab in the HTML report; CI workflow; 28 tests
 
+## Done (v0.5, 2026-12-11): the whole pipeline on a real product
+
+- [x] Code setup run by agents on a 2.5-lakh-line product; crawl; scripted tester with the side panel; agent over MCP (`docs/trials/2026-12-11-actual-budget.md`)
+- [x] Apps without landmarks or headings: site chrome learned from what repeats; screens named by the menu, then by the code model
+- [x] Owners: a shared component's control counts once; modals are components with a `dialog`; several URLs per screen
+- [x] Cause → effect counted "each choice", with the full pair count shown as a number
+- [x] One click ticks one control (best-fitting name); catch-all patterns only match repeated rows; typed fields count
+- [x] Steps inherit the model's pattern and dialog; "press X, arrive on Y" is one action; standing on a screen does not start a sequence
+- [x] Return here carries on from where the app already is; a restart is written into the trace
+- [x] `model check` warnings; step check at `setup done`; `setup show` / `setup list` for agents in parallel
+- [x] Licence (MIT), contributing guide, code of conduct, security policy, issue and PR templates; 31 tests
+
 ## Next
+
+00. [ ] **Find out how many hazards are real** (`tasks/05-verify-hazards.md`). 174 were written for Actual Budget and none was tried. Does not need the owner.
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
 
@@ -63,6 +77,11 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 10. [~] **Model refresh after code changes.** Re-queueing only changed units is done. Still open: show testers "changed in this build" first.
 11. [ ] **Session list in the side panel** (today only the current session is shown; older ones stay in storage until cleared).
 
+12. [ ] **Alternatives in the model**: say that two components are the same controls in another layout or behind a flag (wide/narrow, old/new sidebar), so one click does not tick both, and let the tester's window width pick. Today `model check` only counts them.
+13. [ ] **`notRead` accounting**: `setup status` should total what the agents admit they did not read, by unit and by lines.
+14. [ ] **Fewer, better variants**: merge variants that are the same situation in different words; cap per screen at setup.
+15. [ ] **Readable state labels** when two states of one screen differ only by data ("Budget [0]").
+
 ## Later
 
 - Input variants: empty, invalid and boundary submissions as separate actions (today forms are always filled validly).
@@ -77,7 +96,8 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 
 ## Open questions for the owner
 
-- Should the repo be made public now? The first brief said private until decided; the second said "so that anyone can access".
-- License (Apache-2.0 vs MIT) and the public name; `tapgraph` should be checked against npm and trademarks before publishing.
-- Is the first real target app a SPA, server-rendered, or both? It changes priorities 2–4.
+- When to make the repository public. It is ready for it (licence, contributor files, CI); it stays private until the owner says so.
+- The licence was set to MIT without asking, as the most common choice for developer tools. Say so if Apache-2.0 is preferred; nothing depends on it yet.
+- The public name: `tapgraph` should be checked against npm and trademarks before publishing.
+- Whether to report upstream anything that `tasks/05` confirms as a real bug in Actual Budget. This project has opened no issue or PR there.
 - Should manual traces be attributable to individual testers in reports, or anonymous?

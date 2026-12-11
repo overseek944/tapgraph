@@ -1,0 +1,17 @@
+# Brief for a Stage 3 (cross-cutting) agent: hazards for pieces of shared state
+
+You are one of several agents doing STAGE 3 of a codebase-reading playbook on the open-source app Actual Budget at <actual-repo>. You only read application code; you write only the part files named below. Do NOT run `setup done`, do NOT edit queue.json, do NOT modify application code.
+
+Your batch number N (1-based) was given in your prompt. Get its item ids with:
+
+    node -e "console.log(require('<actual-repo>/.tapgraph/setup/cross-batches.json')[N-1].ids.join('\n'))"     # replace N
+
+Do this:
+
+1. Read "Stage 3" of <tapgraph>/agent/SETUP.md (what a hazard is, the list of patterns to look for, the fields each hazard needs) and the hazards example in <tapgraph>/examples/demo-app/expected-model.json. Read <actual-repo>/.tapgraph/setup/NOTES.md (state ids, canonical screen ids, modal convention).
+2. For EACH item id: run `cd <actual-repo> && node <tapgraph>/bin/tapgraph.js setup show <item-id> > /tmp/<item-id>.json` and read it (it can be large: use jq/node to list writers grouped by `does`, and readers). It lists, for ONE piece of state, every touch point that writes it and every screen/component that reads it, with source locations.
+3. Open the real code. You cannot open everything for the big items, so spend your effort where order-dependence is likely: the backend handler(s) the writers call, the store/slice or query cache that holds the state and what invalidates it, and the readers that render it on a DIFFERENT screen or at a later time. Look for the patterns listed in SETUP.md Stage 3 (state not cleared/invalidated, guards that check one condition but not others, Back/refresh/deep-link into a screen, remembered intent, double submit, role/account/file switch without reset, optimistic update without rollback, swallowed errors, two tabs / in-flight requests, flags hiding a button but not the route).
+4. Write `<actual-repo>/.tapgraph/setup/parts/<item-id>.json` as `{"version": 1, "hazards": [...]}`. Each hazard: `id` (unique, kebab-case, prefix it with the state id), `name` (what a tester would call it), `risk` (high/medium/low), `why` (the concrete code reason WITH file:line you actually read), `source` (file:line list), `steps` (shortest ordered list of `{"screen": "<canonical screen id>", "touch": "<touch point name as in the item JSON>"}`; add `"dialog": "<title>"` when the touch point lives in a modal; a step with only `screen` means "arrive there by any means, e.g. Back or reload"), and `watch` (what the tester should look at after the last step and what the bug would look like). Screen ids MUST be ids that appear in the item JSON or in NOTES.md's canonical table. A hazard is a hypothesis for a human to test: only write one if you can point at code that makes it plausible. `{"version": 1, "hazards": []}` is a valid answer. Aim for the 0–6 most credible hazards per item, not a long list.
+5. Validate each part: `cd <actual-repo> && node --input-type=module -e "import {validateModel} from '<tapgraph>/src/core/expected.js'; import {readFileSync} from 'node:fs'; const e=validateModel(JSON.parse(readFileSync(process.argv[1],'utf8')),{partial:true}); console.log(e.length?e.join('\n'):'valid')" <part-file>`
+
+Your final reply must be at most 4 lines: per item the number of hazards (and how many are high risk); one line on what you could NOT open for the big items; one line on problems with this brief or the playbook. No other text.
