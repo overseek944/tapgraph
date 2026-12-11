@@ -1,0 +1,4 @@
+{
+  "inputs": { "coupon": "SAVE10" },
+  "testedBy": ["manual", "playwright"]
+}

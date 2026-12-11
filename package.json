@@ -1,0 +1,29 @@
+{
+  "name": "tapgraph",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Map an app's UI flows from its touch points (not its code) and show manual QA which action sequences are untested.",
+  "type": "module",
+  "bin": {
+    "tapgraph": "bin/tapgraph.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./playwright": "./src/playwright/recorder.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "demo": "node examples/demo-app/run-demo.js",
+    "demo:app": "node examples/demo-app/server.js",
+    "sync:extension": "node scripts/sync-extension.js"
+  },
+  "dependencies": {
+    "cytoscape": "^3.28.1",
+    "cytoscape-dagre": "^2.5.0",
+    "dagre": "^0.8.5",
+    "playwright-core": "^1.50.0"
+  }
+}

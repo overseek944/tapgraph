@@ -1,0 +1,101 @@
+# Architecture
+
+```
+            ┌────────────── capture (all write the same trace format) ──────────────┐
+ crawler ───┤ src/crawler/explore.js      drives Chrome, source: "crawl"            │
+ tests   ───┤ src/playwright/recorder.js  wraps an existing test, source: "playwright"
+ humans  ───┤ extension/                  Chrome recorder, source: "manual"         │
+            └───────────────┬────────────────────────────────────────────────────────┘
+                            │  all three inject the same  src/agent/page-agent.js
+                            ▼
+                     trace.json  (raw facts, append-only, source of truth)
+                            │
+              src/core/fingerprint.js   snapshot → state identity   ← THE tuning knob
+              src/core/graph.js         traces → graph.json
+                            │
+        ┌───────────────────┼─────────────────────┬──────────────────┐
+ coverage.js          paths.js               diff.js            viewer/
+ numbers + findings   charters for QA        build vs build     HTML map
+```
+
+## The page agent (`src/agent/page-agent.js`)
+
+One dependency-free script that runs inside the page under test.
+
+- `snapshot()` lists what a human can touch right now: every visible interactive element (native controls, ARIA roles, `onclick`, and the outermost element with a pointer cursor) with role, accessible name, structural path, a replay selector, flags (disabled/checked/expanded/current), and whether it sits in site chrome (`header`, `nav`, `footer`, toolbars) or the page body. If a modal dialog is open, only the dialog's elements count. Field values are never read.
+- `settle()` resolves when the DOM and fetch/XHR have been quiet for a moment.
+- `start()` records human actions at capture phase (before the app's handlers run), so the `before` snapshot is the state the human acted on.
+
+It reports facts only. It has no notion of "state".
+
+## Trace format (version 1)
+
+```jsonc
+{ "version": 1, "id": "manual-abc", "source": "manual|crawl|playwright",
+  "startedAt": "ISO", "baseUrl": "https://app/", "meta": { "tester": "...", "build": "..." },
+  "events": [
+    { "t": "snapshot", "snap": { "url", "title", "dialog", "headings": [], "elements": [ { "i", "role", "name", "struct", "selector", "region", "disabled?", ... } ] } },
+    { "t": "action", "type": "click|change|input|back|fill", "el": { ... }, "elIndex": 3, "before": { snapshot } },
+    { "t": "request", "method": "POST", "url": "...", "status": 201 },
+    { "t": "error", "message": "..." },
+    { "t": "dialog", "message": "alert: ..." },
+    { "t": "reset" }                      // crawler started a fresh session
+  ] }
+```
+
+**Stitching rule** (`graph.js`): an action's result is the last state seen before the next action: the next action's own `before` snapshot if there is one, else the last `snapshot` event, else the action was a self-loop. Requests, errors and dialogs between two actions belong to the first.
+
+## State identity (`src/core/fingerprint.js`)
+
+A state is **route + open dialog + the set of touch points**, where:
+
+- route = URL path (and `#/hash` route) with id-like segments replaced by `:id`;
+- each touch point is `role|name|flags`; numbers in names become `#`, except zero, which stays (`Cart (0)` vs `Cart (#)`: empty and non-empty are different situations, 3 and 5 are not);
+- repeated data rows collapse: when 4+ same-structure elements in the page body have different names, they are one touch point ("Enamel mug (any of 6)");
+- two different controls with the same role and name get distinct keys (`Sign in`, `Sign in~2`);
+- headings are for labels only.
+
+Two granularities are computed for every snapshot:
+
+- **screen** (default for the graph, coverage and the map): body touch points only. What the site chrome shows (`Sign out`, `Cart (#)`) is recorded as a *context* of the visit, not a separate state. Without this, every global flag doubles the map.
+- **full**: chrome included. The crawler explores at this level, charters are planned at this level (`g.fine`), and "varying outcome" is judged at this level, so "same visible situation" really means everything visible.
+
+Too fine → state explosion. Too coarse → different situations merge and the tool reports false "varying outcomes". When output looks wrong on a real app, this file and `docs/CONFIG.md` are where to look first.
+
+## Graph (`graph.json`)
+
+- `states[id]`: route, label, touch points (`actions`), contexts seen, who visited.
+- `transitions[id]`: from, to, action key and label, counts per source, `requests`, `httpErrors`, `errors`, `dialogs`, `global` (site-wide navigation), `repro` / `errorRepro` (pointer to the shortest recorded walk that reached it).
+- `walks[]`: each session as an ordered list of transition ids. Sequence coverage and repro recipes come from here.
+- `fine`: the same edges at full granularity, with counts. Charters are planned on it.
+- `variations[]`: same full state + same action → more than one destination.
+
+## Coverage and findings (`coverage.js`)
+
+- Tested = walked by a source in `testedBy` (default `manual`, `playwright`). Crawl never counts.
+- Three levels: screens, actions (transitions), sequences (pairs of consecutive transitions; total = every pair the graph allows).
+- Findings need no human oracle: `js-error`, `http-error` (status ≥ 400 or network failure), `varying-outcome`. Each carries the shortest recorded path to it.
+- `untried`: touch points visible on some screen that no source has ever used.
+
+## Charters (`paths.js`)
+
+Greedy: from the entry state, breadth-first on the fine graph to the nearest step that covers an untested action or sequence (findings weigh more), take it, repeat until the step budget is spent; then start the next charter. Browser Back is only allowed right after a forward step. Where one situation + action has several recorded outcomes, charters rely only on the most frequent one. Charters are plausible, not guaranteed: if a step does not land where the charter says, that is itself worth reporting.
+
+## Crawler (`explore.js`)
+
+- Phase 1: try every touch point of every (full) state once, body touch points before site navigation, filling text inputs with defaults or configured values before pressing buttons.
+- Phase 2: with budget left, try actions right after other actions without resetting, so hidden state accumulates.
+- To get back to a state it cannot reach on the map, it starts a fresh browser context and replays the exact recorded recipe for that state (hidden state makes "shortest path on the map" unreliable).
+- Skips external links and anything matching the deny list (sign out, delete account, …). Accepts dialogs, closes popups, records both.
+
+## Viewer (`src/viewer/template.html`)
+
+One static HTML file with the data embedded. Graph via Cytoscape + dagre (CDN by default, inlined with `--offline`). Site-wide navigation and Back edges are hidden by default; edges with findings are never hidden.
+
+## Known weak points (be honest about these)
+
+- State abstraction is heuristic. Real apps will need config (`docs/CONFIG.md`) and better defaults.
+- Recipes for findings are recorded walks, not minimal ones. They can be 40 steps. Minimisation is the next roadmap item.
+- Server-side state is not reset between crawler sessions.
+- Typed URLs and reloads during a manual session are attributed to the previous action.
+- iframes, shadow DOM, canvas apps, drag and drop, hover menus and keyboard shortcuts are not captured yet.

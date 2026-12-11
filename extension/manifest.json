@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "TapGraph Recorder",
+  "version": "0.1.0",
+  "description": "Records what a manual tester clicks and what the app does in response, as a TapGraph trace. Nothing leaves the browser; no field values are captured.",
+  "permissions": ["storage", "unlimitedStorage", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "TapGraph Recorder", "default_popup": "popup.html" },
+  "content_scripts": [
+    { "matches": ["<all_urls>"], "js": ["page-agent.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["<all_urls>"], "js": ["bridge.js"], "run_at": "document_start" }
+  ]
+}

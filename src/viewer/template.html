@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TapGraph flow map</title>
+<meta name="claude:search" content="TapGraph flow map: an interactive graph of an app's screens and the user actions that connect them, built from the running UI. Testers see which actions and action sequences are untested, read findings such as errors and inconsistent outcomes, and follow suggested test charters highlighted on the graph. A QA coverage map and state transition diagram viewer.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* layout: one-screen tool. header with coverage meters, graph canvas left, working panel right */
+:root{--bg:#f4f5f8;--panel:#ffffff;--ink:#1c2230;--muted:#667085;--line:#d9dde6;--accent:#3550c8;--good:#1f8a5b;--warn:#b7791f;--crit:#c8372d;--idle:#98a1b3;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#13161d;--panel:#1b2029;--ink:#e6e9f0;--muted:#98a2b5;--line:#2e3542;--accent:#8ea2ff;--good:#4cc38a;--warn:#e0a84a;--crit:#f0766c;--idle:#6b7588}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#13161d;--panel:#1b2029;--ink:#e6e9f0;--muted:#98a2b5;--line:#2e3542;--accent:#8ea2ff;--good:#4cc38a;--warn:#e0a84a;--crit:#f0766c;--idle:#6b7588}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);display:flex;flex-direction:column}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.brand{display:flex;flex-direction:column;min-width:180px}
+.brand b{font-size:16px;font-weight:600;letter-spacing:.01em}
+.brand span{font:12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
+.meters{display:flex;flex-wrap:wrap;gap:10px 22px;flex:1}
+.meter{min-width:150px;flex:1;max-width:240px}
+.meter .row{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+.meter .row b{color:var(--ink);font:500 13px var(--mono);font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--good);border-radius:3px}
+.meter.low .bar i{background:var(--warn)}
+</style>
+<header>
+  <div class="brand"><b>TapGraph</b><span id="app-url"></span></div>
+  <div class="meters" id="meters"></div>
+</header>
+
+<style>
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;position:relative;min-width:0;min-height:320px}
+#cy{position:absolute;inset:0}
+.tools{position:absolute;left:12px;top:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;pointer-events:none;font-size:12px}
+.tools>*{pointer-events:auto}
+.tools label{display:flex;gap:5px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;cursor:pointer}
+.tools button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
+.legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px;max-width:calc(100% - 24px)}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{width:22px;height:0;border-top:2px solid var(--idle)}
+.legend .t i{border-color:var(--good)}.legend .d i{border-top-style:dashed}.legend .e i{border-color:var(--crit)}.legend .v i{border-color:var(--warn)}
+aside{width:400px;max-width:100%;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;border-bottom:1px solid var(--line)}
+.tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;padding:10px 6px;cursor:pointer;color:var(--muted);font-weight:500}
+.tabs button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tabs .n{font:12px var(--mono);margin-left:4px}
+.pane{flex:1;overflow:auto;padding:12px 14px 20px}
+.pane[hidden]{display:none}
+.hint{color:var(--muted);font-size:13px;margin:0 0 12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px;border-left-width:4px}
+.card.high{border-left-color:var(--crit)}.card.medium{border-left-color:var(--warn)}.card.plan{border-left-color:var(--accent)}
+.card h3{margin:0 0 4px;font-size:14px;font-weight:600;text-wrap:balance}
+.card p{margin:0;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.card button.go{margin-top:8px;background:none;border:1px solid var(--line);border-radius:6px;padding:3px 10px;cursor:pointer;font-size:12px}
+.card.sel{outline:2px solid var(--accent)}
+details{margin-top:8px;font-size:13px}summary{cursor:pointer;color:var(--accent)}
+ol.steps{margin:8px 0 0;padding-left:22px;font-size:13px}
+ol.steps li{margin:3px 0}
+.pill{display:inline-block;font:500 10.5px var(--mono);border-radius:4px;padding:1px 5px;margin-left:4px;vertical-align:1px;border:1px solid currentColor}
+.pill.new{color:var(--crit)}.pill.seq{color:var(--warn)}.pill.ok{color:var(--good)}.pill.idle{color:var(--idle)}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px;margin:8px 0;font-size:13px}
+dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+code,.mono{font:12px var(--mono)}
+ul.tp{list-style:none;margin:6px 0 0;padding:0;font-size:13px}
+ul.tp li{padding:4px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px}
+h4{margin:14px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+@media (max-width:820px){main{flex-direction:column}aside{width:100%;border-left:0;border-top:1px solid var(--line);flex:1}#stage{flex:none;height:52vh}}
+</style>
+<main>
+  <section id="stage" aria-label="Flow graph">
+    <div id="cy"></div>
+    <div class="tools">
+      <label><input type="checkbox" id="f-global" checked> Hide site-wide navigation</label>
+      <label><input type="checkbox" id="f-back" checked> Hide browser Back</label>
+      <label><input type="checkbox" id="f-untested"> Only untested</label>
+      <label><input type="checkbox" id="f-labels" checked> Action labels</label>
+      <button id="fit" type="button">Fit</button>
+      <button id="clear" type="button">Clear highlight</button>
+    </div>
+    <div class="legend">
+      <span class="t"><i></i>tested by a person or test</span>
+      <span class="d"><i></i>found by crawler only</span>
+      <span class="e"><i></i>error seen</span>
+      <span class="v"><i></i>outcome varies</span>
+    </div>
+  </section>
+  <aside>
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-plan" aria-selected="true" data-pane="plan">To test<span class="n" id="n-plan"></span></button>
+      <button role="tab" id="tab-find" aria-selected="false" data-pane="find">Findings<span class="n" id="n-find"></span></button>
+      <button role="tab" id="tab-info" aria-selected="false" data-pane="info">Details</button>
+    </div>
+    <div class="pane" id="pane-plan"></div>
+    <div class="pane" id="pane-find" hidden></div>
+    <div class="pane" id="pane-info" hidden><p class="hint">Select a screen or an action on the graph to see its touch points, who tested it, and what it calls behind the scenes.</p></div>
+  </aside>
+</main>
+
+<script id="tg-data" type="application/json">__TAPGRAPH_DATA__</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dagre/0.8.5/dagre.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+<script>
+(() => {
+  const D = JSON.parse(document.getElementById('tg-data').textContent);
+  const g = D.graph, a = D.analysis, charters = D.charters || [];
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const tested = new Set(a.testedTransitions), testedS = new Set(a.testedStates);
+  const errT = new Set(), varyT = new Set();
+  for (const f of a.findings) f.transitions.forEach((t) => (f.kind === 'varying-outcome' ? varyT : errT).add(t));
+  const T = g.transitions, S = g.states;
+  const verb = (t) => t.type === 'click' ? 'Click “' + t.label + '”' : t.type === 'back' ? 'Press browser Back' : t.label;
+
+  // ---- header ----
+  $('app-url').textContent = (D.title ? D.title + ' · ' : '') + g.baseUrl;
+  const meter = (name, m, note) => {
+    const p = m.total ? Math.round(m.tested / m.total * 100) : 0;
+    return `<div class="meter ${p < 50 ? 'low' : ''}"><div class="row"><span>${name}</span><b>${m.tested}/${m.total}</b></div><div class="bar"><i style="width:${p}%"></i></div><div class="row"><span>${note}</span><span>${p}%</span></div></div>`;
+  };
+  $('meters').innerHTML = meter('Screens tested', a.summary.states, 'seen by a tester') + meter('Actions tested', a.summary.transitions, 'each used once') + meter('Sequences tested', a.summary.sequences, 'one action right after another');
+
+  // ---- graph ----
+  const els = [];
+  for (const s of Object.values(S)) els.push({ data: { id: s.id, label: (g.entries[0] === s.id ? '▶ ' : '') + s.label }, classes: (testedS.has(s.id) ? 'tested' : '') });
+  for (const t of Object.values(T)) {
+    const cls = [tested.has(t.id) ? 'tested' : 'crawl', errT.has(t.id) ? 'err' : '', varyT.has(t.id) ? 'vary' : '', t.global ? 'global' : '', t.type === 'back' ? 'back' : ''].join(' ');
+    els.push({ data: { id: t.id, source: t.from, target: t.to, label: t.type === 'back' ? '← back' : t.label.slice(0, 26) }, classes: cls });
+  }
+  const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const style = () => [
+    { selector: 'node', style: { shape: 'round-rectangle', width: 'label', height: 'label', padding: '9px', label: 'data(label)', 'text-wrap': 'wrap', 'text-max-width': '150px', 'text-valign': 'center', 'font-family': 'IBM Plex Sans, system-ui, sans-serif', 'font-size': 12, color: css('--ink'), 'background-color': css('--panel'), 'border-width': 1.5, 'border-style': 'dashed', 'border-color': css('--idle') } },
+    { selector: 'node.tested', style: { 'border-style': 'solid', 'border-color': css('--good') } },
+    { selector: 'edge', style: { 'curve-style': 'bezier', 'control-point-step-size': 46, width: 1.5, 'line-color': css('--idle'), 'target-arrow-color': css('--idle'), 'target-arrow-shape': 'triangle', 'arrow-scale': 0.9, 'line-style': 'dashed', label: 'data(label)', 'font-size': 10, 'font-family': 'IBM Plex Sans, system-ui, sans-serif', color: css('--muted'), 'text-background-color': css('--bg'), 'text-background-opacity': 0.9, 'text-background-padding': '2px', 'text-rotation': 'autorotate', 'loop-direction': '-45deg', 'loop-sweep': '-40deg' } },
+    { selector: 'edge.tested', style: { 'line-style': 'solid', 'line-color': css('--good'), 'target-arrow-color': css('--good') } },
+    { selector: 'edge.vary', style: { 'line-color': css('--warn'), 'target-arrow-color': css('--warn'), width: 2.2 } },
+    { selector: 'edge.err', style: { 'line-color': css('--crit'), 'target-arrow-color': css('--crit'), width: 2.6 } },
+    { selector: '.nolabel', style: { label: '' } },
+    { selector: '.hide', style: { display: 'none' } },
+    { selector: '.dim', style: { opacity: 0.13 } },
+    { selector: 'edge.path', style: { width: 3.5, 'line-color': css('--accent'), 'target-arrow-color': css('--accent'), 'line-style': 'solid', color: css('--ink'), 'font-size': 11, 'z-index': 9 } },
+    { selector: 'node.path', style: { 'border-color': css('--accent'), 'border-width': 2.5, 'border-style': 'solid' } },
+    { selector: ':selected', style: { 'overlay-color': css('--accent'), 'overlay-opacity': 0.18, 'overlay-padding': 5 } },
+  ];
+  if (typeof cytoscape === 'undefined') { $('cy').innerHTML = '<p class="hint" style="padding:60px 16px">The graph library could not load (offline?). Findings and charters on the right still work.</p>'; }
+  const hasDagre = typeof cytoscapeDagre !== 'undefined' && typeof dagre !== 'undefined';
+  if (hasDagre) cytoscape.use(cytoscapeDagre);
+  const cy = typeof cytoscape === 'undefined' ? null : cytoscape({
+    container: $('cy'), elements: els, style: style(), wheelSensitivity: 0.25, minZoom: 0.15, maxZoom: 2.5,
+  });
+  const layout = () => cy && cy.elements().not('.hide').layout(hasDagre ? { name: 'dagre', rankDir: 'TB', nodeSep: 60, edgeSep: 16, rankSep: 80, fit: true, padding: 64 } : { name: 'breadthfirst', directed: true, roots: [g.entries[0]], spacingFactor: 1.3, padding: 56 }).run();
+  const restyle = () => cy && cy.style(style());
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', restyle);
+  new MutationObserver(restyle).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  function applyFilters(relayout) {
+    if (!cy) return;
+    const hideGlobal = $('f-global').checked, hideBack = $('f-back').checked, only = $('f-untested').checked;
+    cy.edges().forEach((e) => {
+      const keep = e.hasClass('path') || e.hasClass('err') || e.hasClass('vary'); // findings are never filtered away
+      const onPath = e.hasClass('path');
+      e.toggleClass('hide', !keep && ((hideGlobal && e.hasClass('global')) || (hideBack && e.hasClass('back')) || (only && e.hasClass('tested'))));
+      e.toggleClass('nolabel', !$('f-labels').checked && !onPath);
+    });
+    if (relayout) layout();
+  }
+  ['f-global', 'f-back', 'f-untested'].forEach((id) => $(id).addEventListener('change', () => applyFilters(true)));
+  $('f-labels').addEventListener('change', () => applyFilters(false));
+  $('fit').addEventListener('click', () => cy && cy.fit(cy.elements().not('.hide'), 56));
+
+  function clearHighlight() {
+    if (cy) { cy.elements().removeClass('dim path'); cy.edges().forEach((e) => e.data('label', T[e.id()].type === 'back' ? '← back' : T[e.id()].label.slice(0, 26))); applyFilters(false); }
+    document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
+  }
+  $('clear').addEventListener('click', clearHighlight);
+  function highlight(tids, entry) {
+    clearHighlight();
+    if (!cy) return;
+    cy.elements().addClass('dim');
+    const order = {};
+    tids.forEach((id, i) => (order[id] = [...(order[id] || []), i + 1]));
+    if (entry) cy.$id(entry).removeClass('dim').addClass('path');
+    for (const [id, n] of Object.entries(order)) {
+      const e = cy.$id(id);
+      e.removeClass('dim hide nolabel').addClass('path');
+      if (tids.length > 1) e.data('label', n.join(',') + '. ' + T[id].label.slice(0, 22));
+      e.connectedNodes().removeClass('dim').addClass('path');
+    }
+    cy.maxZoom(1.2); // a one-edge finding should not fill the whole canvas
+    cy.animate({ fit: { eles: cy.elements('.path'), padding: 70 }, duration: 250, complete: () => cy.maxZoom(2.5) });
+  }
+
+  // ---- panes ----
+  function showTab(name) {
+    document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === name)));
+    ['plan', 'find', 'info'].forEach((p) => ($('pane-' + p).hidden = p !== name));
+  }
+  document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.pane)));
+
+  $('n-plan').textContent = charters.length; $('n-find').textContent = a.findings.length;
+  $('pane-plan').innerHTML = '<p class="hint">Walks for a manual tester, ordered by how much untested ground each one covers. Start each from a fresh session.</p>' +
+    (charters.map((c, i) => `<div class="card plan" data-c="${i}"><h3>Charter ${c.id}</h3><p>${c.newTransitions} untested actions · ${c.newSequences} untested sequences · starts at ${esc(S[c.entry].label)}</p>
+      <ol class="steps">${c.steps.map((s) => { const t = T[s.transition]; return `<li>${esc(verb({ ...t, label: s.label || t.label }))} → <b>${esc(S[t.to].label)}</b>${s.mark === 'new' ? '<span class="pill new" title="never tested from this screen">NEW</span>' : s.mark === 'seq' ? '<span class="pill seq" title="tested, but never right after the previous step">SEQ</span>' : ''}</li>`; }).join('')}</ol>
+      <button class="go" type="button">Show on graph</button></div>`).join('') || '<p class="hint">Every known action and sequence is covered.</p>');
+  $('pane-plan').addEventListener('click', (e) => {
+    const card = e.target.closest('.card'); if (!card || !e.target.closest('.go')) return;
+    const c = charters[+card.dataset.c];
+    highlight(c.steps.map((s) => s.transition), c.entry); card.classList.add('sel');
+  });
+
+  $('pane-find').innerHTML = '<p class="hint">Things the recordings show without anyone writing an assertion.</p>' +
+    (a.findings.map((f, i) => `<div class="card ${f.severity}" data-f="${i}"><h3>${esc(f.title)}</h3><p>${esc(f.detail)}</p>${f.repro ? `<details><summary>Shortest recorded path (${f.repro.length} steps)</summary><ol class="steps">${f.repro.map((id) => `<li>${esc(verb(T[id]))} → <b>${esc(S[T[id].to].label)}</b></li>`).join('')}</ol></details>` : ''}<button class="go" type="button">Show on graph</button></div>`).join('') || '<p class="hint">No errors or inconsistent outcomes recorded.</p>') +
+    `<h4>Never tried by anyone</h4><p class="hint">${a.untried.length} touch points are visible on some screen but no person, test or crawler has used them.</p>` +
+    `<ul class="tp">${a.untried.slice(0, 40).map((u) => `<li><span>${esc(u.label)}</span><span class="mono">${esc(S[u.state].label)}</span></li>`).join('')}</ul>`;
+  $('pane-find').addEventListener('click', (e) => {
+    const card = e.target.closest('.card'); if (!card || !e.target.closest('.go')) return;
+    const f = a.findings[+card.dataset.f];
+    if (f.repro && f.repro.length <= 25) highlight(f.repro, S[T[f.repro[0]].from].id); else highlight(f.transitions); card.classList.add('sel');
+  });
+
+  const src = (o) => Object.entries(o).map(([k, v]) => `${k} ×${v}`).join(', ') || 'none';
+  function showState(id) {
+    const s = S[id];
+    const outs = Object.values(T).filter((t) => t.from === id);
+    const rows = s.actions.map((ac) => {
+      const ts = outs.filter((t) => t.key === ac.key);
+      const pill = ac.external ? '<span class="pill idle">external</span>' : !ts.length ? '<span class="pill new">never tried</span>' : ts.some((t) => tested.has(t.id)) ? '<span class="pill ok">tested</span>' : '<span class="pill idle">crawler only</span>';
+      return `<li><span>${esc(ac.label)} <span class="mono" style="color:var(--muted)">${esc(ac.role)}</span></span>${pill}</li>`;
+    }).join('');
+    $('pane-info').innerHTML = `<h3 style="margin:0">${esc(s.label)}</h3><dl><dt>Route</dt><dd class="mono">${esc(s.route)}</dd><dt>Example URL</dt><dd class="mono">${esc(s.url)}</dd><dt>Visited by</dt><dd>${esc(src(s.sources))}</dd><dt>State id</dt><dd class="mono">${esc(s.id)}</dd></dl><h4>Touch points on this screen</h4><ul class="tp">${rows}</ul>`;
+    showTab('info');
+  }
+  function showEdge(id) {
+    const t = T[id];
+    const list = (title, items) => items.length ? `<h4>${title}</h4><ul class="tp">${items.map((x) => `<li><span class="mono">${esc(x)}</span></li>`).join('')}</ul>` : '';
+    $('pane-info').innerHTML = `<h3 style="margin:0">${esc(verb(t))}</h3><dl><dt>From</dt><dd>${esc(S[t.from].label)}</dd><dt>To</dt><dd>${esc(S[t.to].label)}</dd><dt>Walked by</dt><dd>${esc(src(t.sources))}</dd><dt>Status</dt><dd>${tested.has(id) ? 'tested' : 'not tested by a person or test'}</dd>${t.selector ? `<dt>Selector</dt><dd class="mono">${esc(t.selector)}</dd>` : ''}</dl>` +
+      list('Requests behind this action', Object.keys(t.requests)) + list('Errors seen', [...t.errors, ...Object.keys(t.httpErrors)]) + list('Browser dialogs', t.dialogs);
+    showTab('info');
+  }
+  if (cy) {
+    cy.on('tap', 'node', (e) => showState(e.target.id()));
+    cy.on('tap', 'edge', (e) => showEdge(e.target.id()));
+    applyFilters(true);
+  }
+})();
+</script>
+</body>
+</html>

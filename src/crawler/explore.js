@@ -1,0 +1,245 @@
+// @ts-check
+/**
+ * Explorer: drives a real browser through the UI the way a curious tester
+ * would, and writes a trace (same format as human recordings).
+ *
+ * Phase 1 (actions):   try every touch point of every reachable state once.
+ * Phase 2 (sequences): with the budget left, try actions right after other
+ *                      actions (pairs) WITHOUT resetting in between, so hidden
+ *                      state accumulates. This is where flow bugs surface.
+ *
+ * The crawler only discovers. It does not count as "tested" in coverage.
+ */
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { stateOf, DEFAULT_CONFIG } from '../core/fingerprint.js';
+
+export const AGENT_PATH = fileURLToPath(new URL('../agent/page-agent.js', import.meta.url));
+const CLICK_ROLES = new Set(['link', 'button', 'tab', 'menuitem', 'checkbox', 'radio', 'switch', 'clickable', 'option']);
+const DEFAULT_DENY = 'log ?out|sign ?out|delete account|unsubscribe|deactivate';
+const BACK = 'nav|back';
+const FILL = 'nav|fill';
+
+export async function launchBrowser({ headless = true } = {}) {
+  const attempts = [{}, { channel: 'chrome' }, { executablePath: process.env.TAPGRAPH_CHROME || '/usr/bin/google-chrome' }];
+  let last;
+  for (const a of attempts) {
+    try { return await chromium.launch({ headless, ...a }); } catch (e) { last = e; }
+  }
+  throw new Error('No browser found. Run `npx playwright install chromium`, install Chrome, or set TAPGRAPH_CHROME.\n' + last);
+}
+
+const defaultValue = (el, inputs) => {
+  for (const [re, v] of Object.entries(inputs)) if (new RegExp(re, 'i').test(el.name)) return v;
+  return { email: 'qa@example.com', number: '1', tel: '5550100', url: 'https://example.com', password: 'Passw0rd!', date: '2030-01-01' }[el.type] ?? 'test';
+};
+
+/**
+ * @param {{url:string, maxActions?:number, pairs?:boolean, back?:boolean, headless?:boolean, config?:any,
+ *          deny?:string, settleMs?:number, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
+ */
+export async function explore(opts) {
+  const { url, maxActions = 150, pairs = true, back = true, headless = true, inputs = {}, log = () => {} } = opts;
+  const quiet = opts.settleMs ?? 150; // how long the page must be still before it counts as settled
+  const cfg = { ...DEFAULT_CONFIG, ...(opts.config || {}), granularity: 'full' }; // explore every visible context
+  const deny = new RegExp(opts.deny || cfg.deny || DEFAULT_DENY, 'i');
+  const trace = {
+    version: 1, id: 'crawl-' + Date.now().toString(36), source: 'crawl', startedAt: new Date().toISOString(),
+    baseUrl: url, meta: { maxActions, pairs, back }, events: /** @type {any[]} */ ([]),
+  };
+  const ev = (e) => { e.ts = Date.now(); trace.events.push(e); return trace.events.length - 1; };
+
+  // ---- online model (the crawler's own memory; the real graph is rebuilt from the trace) ----
+  const known = new Map();       // stateId -> state (with .snap)
+  const tried = new Map();       // stateId -> Set<key>
+  const edges = new Map();       // stateId -> Map<key, Map<toId, count>>
+  const triedPairs = new Set();  // `${stateId}|${k1}>${k2}`
+  const abandoned = new Set();
+  const recipe = new Map();      // stateId -> shortest key sequence from a fresh session that reached it
+  const replayFails = new Map();
+  let walkKeys = /** @type {string[]} */ ([]);
+  let entryId = '';
+  let actions = 0; let resets = 0;
+
+  const browser = await launchBrowser({ headless });
+  /** @type {import('playwright-core').BrowserContext} */ let context;
+  /** @type {import('playwright-core').Page} */ let page;
+  /** @type {any} */ let cur;
+  /** @type {any} */ let prev = null;
+  let depth = 0;
+
+  async function observe(reason) {
+    let snap;
+    for (let i = 0; i < 5 && !snap; i++) {
+      try {
+        await page.waitForLoadState('domcontentloaded', { timeout: 5000 });
+        await page.evaluate((q) => window['__tapgraph'].settle(q), quiet);
+        snap = await page.evaluate((r) => window['__tapgraph'].snapshot(r), reason);
+      } catch { await new Promise((r) => setTimeout(r, 150)); }
+    }
+    if (!snap) throw new Error('page agent unreachable at ' + page.url());
+    ev({ t: 'snapshot', snap });
+    const st = /** @type {any} */ (stateOf(snap, cfg));
+    st.snap = snap;
+    if (!recipe.has(st.id) || recipe.get(st.id).length > walkKeys.length) recipe.set(st.id, [...walkKeys]);
+    if (!known.has(st.id)) { known.set(st.id, st); log(`  state ${known.size}: ${st.label}  (${st.actions.length} touch points)`); }
+    return st;
+  }
+
+  async function reset() {
+    if (context) await context.close();
+    context = await browser.newContext();
+    await context.addInitScript({ path: AGENT_PATH });
+    page = await context.newPage();
+    context.on('page', (p) => { ev({ t: 'dialog', message: 'opened new tab: ' + p.url() }); p.close().catch(() => {}); });
+    page.on('console', (m) => { if (m.type() === 'error' && !/^Failed to load resource/.test(m.text())) ev({ t: 'error', message: m.text().slice(0, 300) }); });
+    page.on('pageerror', (e) => ev({ t: 'error', message: String(e.message || e).slice(0, 300) }));
+    page.on('dialog', (d) => { ev({ t: 'dialog', message: `${d.type()}: ${d.message().slice(0, 200)}` }); d.accept().catch(() => {}); });
+    page.on('response', (r) => { const q = r.request(); if (['fetch', 'xhr'].includes(q.resourceType())) ev({ t: 'request', method: q.method(), url: q.url(), status: r.status() }); });
+    page.on('requestfailed', (q) => { if (['fetch', 'xhr'].includes(q.resourceType())) ev({ t: 'request', method: q.method(), url: q.url(), status: 0 }); });
+    ev({ t: 'reset' });
+    resets++; walkKeys = [];
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    cur = await observe('load');
+    if (!entryId) entryId = cur.id;
+    depth = 0; prev = null;
+  }
+
+  const candidates = (st) => {
+    // page-body touch points first: they lead deeper; site-wide navigation can wait
+    const keys = st.actions.filter((a) => !a.external && CLICK_ROLES.has(a.role) && !deny.test(a.label))
+      .sort((a, b) => (a.region === 'main' ? 0 : 1) - (b.region === 'main' ? 0 : 1)).map((a) => a.key);
+    if (st.snap.elements.some((e) => e.role === 'textbox' && !e.disabled) && st.snap.elements.some((e) => e.disabled)) keys.push(FILL);
+    if (back && st.id !== entryId) keys.push(BACK);
+    return keys;
+  };
+  const untried = (id) => (abandoned.has(id) ? [] : candidates(known.get(id)).filter((k) => !tried.get(id)?.has(k)));
+  const markTried = (id, k) => { if (!tried.has(id)) tried.set(id, new Set()); tried.get(id).add(k); };
+  const unreliable = new Map();  // `${id}|${k}|${to}` -> times the expected target was missed
+
+  async function autofill(snap) {
+    for (const e of snap.elements) {
+      if (e.role !== 'textbox' || e.disabled || e.type === 'file') continue;
+      try {
+        const h = (await page.evaluateHandle((i) => window['__tapgraph'].el(i), e.i)).asElement();
+        if (h && !(await h.inputValue().catch(() => 'x'))) await h.fill(defaultValue(e, inputs), { timeout: 1000 });
+      } catch { /* not fillable */ }
+    }
+  }
+
+  async function perform(key) {
+    const from = cur; const before = from.snap;
+    markTried(from.id, key);
+    if (key === BACK) {
+      if (depth <= 0) return false;
+      ev({ t: 'action', type: 'back', el: null, elIndex: -1, before, label: 'Browser back' });
+      await page.goBack({ waitUntil: 'domcontentloaded', timeout: 5000 }).catch(() => {});
+      depth--;
+    } else if (key === FILL) {
+      ev({ t: 'action', type: 'fill', el: null, elIndex: -1, before, label: 'Fill in the form fields' });
+      await autofill(before);
+    } else {
+      const a = from.actions.find((x) => x.key === key);
+      if (!a) return false;
+      if (a.role === 'button') await autofill(before);
+      const h = (await page.evaluateHandle((i) => window['__tapgraph'].el(i), a.elIndex)).asElement();
+      if (!h) return false;
+      const at = ev({ t: 'action', type: 'click', el: before.elements.find((e) => e.i === a.elIndex), elIndex: a.elIndex, before });
+      try { await h.click({ timeout: 2000 }); } catch (e) { trace.events.splice(at, 1); log(`  could not click “${a.label}” on ${from.label}: ${String(e.message).split('\n')[0]}`); return false; }
+      depth++;
+    }
+    actions++;
+    walkKeys.push(key);
+    cur = await observe('settle');
+    if (!edges.has(from.id)) edges.set(from.id, new Map());
+    const m = edges.get(from.id);
+    if (!m.has(key)) m.set(key, new Map());
+    m.get(key).set(cur.id, (m.get(key).get(cur.id) || 0) + 1);
+    if (prev) triedPairs.add(`${prev.from}|${prev.key}>${key}`);
+    prev = { from: from.id, key };
+    return true;
+  }
+
+  /** shortest known path from `start` to a state matching `goal`: [{k, to}] */
+  function plan(start, goal) {
+    const seen = new Set([start]);
+    let frontier = [{ id: start, path: /** @type {{k:string,to:string}[]} */ ([]) }];
+    while (frontier.length) {
+      const next = [];
+      for (const n of frontier) {
+        if (goal(n.id)) return n.path;
+        for (const [k, targets] of edges.get(n.id) || []) {
+          if (k === BACK) continue; // destination depends on history
+          for (const [to] of [...targets].sort((a, b) => b[1] - a[1])) {
+            if (seen.has(to) || (unreliable.get(`${n.id}|${k}|${to}`) || 0) >= 2) continue;
+            seen.add(to); next.push({ id: to, path: [...n.path, { k, to }] });
+          }
+        }
+      }
+      frontier = next;
+    }
+    return null;
+  }
+  async function walk(path) {
+    for (const step of path) {
+      const from = cur.id;
+      if (actions >= maxActions || !(await perform(step.k))) return false;
+      if (cur.id !== step.to) { const u = `${from}|${step.k}|${step.to}`; unreliable.set(u, (unreliable.get(u) || 0) + 1); return false; }
+    }
+    return true;
+  }
+
+  function nextPair() {
+    const p = plan(cur.id, (id) => pairAt(id) !== null);
+    return p ? { path: p } : null;
+  }
+  function pairAt(id) {
+    for (const [k1, targets] of edges.get(id) || []) {
+      for (const mid of targets.keys()) {
+        if (mid === id && k1 !== BACK) continue; // self-loop then X: low value, skip first pass
+        for (const k2 of candidates(known.get(mid))) if (!triedPairs.has(`${id}|${k1}>${k2}`)) return { k1, k2 };
+      }
+    }
+    return null;
+  }
+
+  log(`Exploring ${url} (budget: ${maxActions} actions)`);
+  await reset();
+  try {
+    let phase = 1;
+    let spins = 0;
+    while (actions < maxActions && resets < maxActions && spins++ < maxActions * 6) {
+      const k = untried(cur.id)[0];
+      if (k) { await perform(k); continue; }
+      const path = plan(cur.id, (id) => untried(id).length > 0);
+      if (path) { await walk(path); continue; }
+      // Nothing reachable from here. Hidden state makes "the shortest path on the map" unreliable,
+      // so go back the way that is known to work: fresh session + the exact recorded recipe.
+      const stranded = [...known.keys()].filter((id) => untried(id).length > 0).sort((a, b) => recipe.get(a).length - recipe.get(b).length);
+      if (stranded.length) {
+        const target = stranded[0];
+        await reset();
+        for (const key of recipe.get(target)) if (actions >= maxActions || !(await perform(key))) break;
+        if (cur.id !== target) {
+          const n = (replayFails.get(target) || 0) + 1;
+          replayFails.set(target, n);
+          if (n >= 2) { abandoned.add(target); log(`  gave up on ${known.get(target).label}: its recorded recipe no longer leads there`); }
+        }
+        continue;
+      }
+      if (!pairs) break;
+      if (phase === 1) { phase = 2; log(`  all single actions tried after ${actions} actions; exploring sequences`); }
+      const np = nextPair();
+      if (!np) break;
+      if (np.path.length && !(await walk(np.path))) continue;
+      const pair = pairAt(cur.id);
+      if (!pair) continue;
+      triedPairs.add(`${cur.id}|${pair.k1}>${pair.k2}`);
+      if (await perform(pair.k1)) if (candidates(cur).includes(pair.k2)) await perform(pair.k2);
+    }
+  } finally {
+    await browser.close();
+  }
+  log(`Done: ${known.size} states, ${actions} actions, ${resets} sessions`);
+  return trace;
+}

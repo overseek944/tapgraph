@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tiny Shop</title>
+<style>
+body{font:15px/1.5 system-ui,sans-serif;margin:0;color:#1d2433;background:#fafafa}
+header{display:flex;gap:16px;align-items:center;padding:12px 20px;background:#fff;border-bottom:1px solid #ddd}
+header nav{display:flex;gap:14px;flex:1}
+main{max-width:760px;margin:0 auto;padding:20px}
+ul.products{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+li.card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px;display:flex;flex-direction:column;gap:6px}
+table{border-collapse:collapse;width:100%}td{padding:6px 4px;border-bottom:1px solid #e5e5e5}
+button{font:inherit;padding:5px 12px;border-radius:6px;border:1px solid #888;background:#fff;cursor:pointer}
+form{display:grid;gap:10px;max-width:340px}input{font:inherit;padding:6px}
+.total{font-weight:600;margin:12px 0}.note{color:#157347}
+</style>
+</head>
+<body>
+<header>
+  <strong>Tiny Shop</strong>
+  <nav><a href="#/">Products</a><a href="#/cart" id="cart-link">Cart (0)</a><a href="#/orders">Orders</a></nav>
+  <button id="auth" type="button">Sign in</button>
+</header>
+<main id="view"></main>
+<script src="app.js"></script>
+</body>
+</html>
