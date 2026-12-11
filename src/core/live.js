@@ -11,10 +11,10 @@
  * Pure function, no browser or Node APIs: it runs in the extension side panel,
  * in `tapgraph serve`, and in tests.
  */
-import { stateOf, DEFAULT_CONFIG } from './fingerprint.js';
+import { stateOf, requestSig, DEFAULT_CONFIG } from './fingerprint.js';
 import { buildGraph } from './graph.js';
 import { analyze } from './coverage.js';
-import { indexModel, progressIn, sameTouch, stepMatches } from './expected.js';
+import { indexModel, progressIn, sameTouch, stepMatches, affectedBy } from './expected.js';
 
 /** Precompute what does not change during a session. */
 export function prepare(map, model) {
@@ -27,6 +27,7 @@ export function prepare(map, model) {
     risky: new Set((a?.findings || []).flatMap((f) => f.transitions)),
     idx: indexModel(model || { version: 1, screens: [] }),
     hasModel: !!(model && (model.screens || []).length),
+    model: model || null,
   };
 }
 
@@ -64,6 +65,8 @@ export function advise(ctx, trace) {
       key: a.key, label: a.label, role: a.role, region: a.region, status, seq,
       warn: known.some((t) => ctx.risky.has(t.id)) ? 'has misbehaved before' : undefined,
       does: code?.does, writes: code?.writes,
+      // what else this may change: other screens that show the state it writes
+      affects: code ? affectedBy(ctx.model, modelScreens.map((s) => s.id), code) : [],
       match: { any: a.key.includes('|*'), role: a.role, name: snap.elements.find((e) => e.i === a.elIndex)?.name || '', struct: snap.elements.find((e) => e.i === a.elIndex)?.struct || '' },
     };
   });
@@ -80,7 +83,8 @@ export function advise(ctx, trace) {
       next: next ? { screen: nextScreen?.name || next.screen, touch: next.touch || null, here } : null,
     };
   });
-  const rank = (q) => (q.status === 'in-progress' ? 0 : q.status === 'open' && q.next?.here ? 2 : q.status === 'open' ? 4 : 9) + (q.kind === 'hazard' ? 0 : 1);
+  const kindRank = { hazard: 0, journey: 1, effect: 2 };
+  const rank = (q) => (q.status === 'in-progress' ? 0 : q.status === 'open' && q.next?.here ? 10 : q.status === 'open' ? 20 : 90) + kindRank[q.kind];
   sequences.sort((a, b) => rank(a) - rank(b));
 
   // What this session added on top of the team map.
@@ -114,6 +118,44 @@ export function advise(ctx, trace) {
     } : null,
     findings: sa.findings.filter((f) => f.kind !== 'varying-outcome').map((f) => ({ kind: f.kind, title: f.title, detail: f.detail, steps: (f.repro || []).map((id) => sg.transitions[id].label) })),
   };
+}
+
+/**
+ * The tester's journal: every step of the session in order, with where it led and what it
+ * triggered. Used to copy exact steps and to return to any earlier point by replaying them.
+ * Unlike the graph, it keeps typing steps and notes, because a replay needs them.
+ */
+export function timeline(ctx, trace) {
+  const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: ctx.map?.states[st.id]?.label || st.label, url: snap.url }; };
+  const steps = []; let pend = null; let start = null;
+  for (const e of trace.events || []) {
+    if (e.t === 'action') {
+      const from = e.before ? where(e.before) : null;
+      if (!start && from) start = from;
+      if (pend && from) pend.to = from;
+      pend = { n: steps.filter((s) => !s.note).length + 1, type: e.type, label: e.label || e.el?.name || e.el?.role || e.type, el: e.el ? { role: e.el.role, name: e.el.name, struct: e.el.struct, selector: e.el.selector } : null, from, to: null, ts: e.ts, requests: [], failed: [], errors: [] };
+      steps.push(pend);
+    } else if (e.t === 'snapshot') {
+      const w = where(e.snap);
+      if (!start) start = w;
+      if (pend) pend.to = w;
+    } else if (e.t === 'request' && pend) {
+      const sig = requestSig(e.method, e.url, trace.baseUrl);
+      pend.requests.push(sig);
+      if (e.status === 0 || e.status >= 400) pend.failed.push(`${sig} → ${e.status || 'failed'}`);
+    } else if (e.t === 'error' && pend) pend.errors.push(e.message);
+    else if (e.t === 'mark') steps.push({ note: true, label: e.label, ts: e.ts });
+  }
+  for (const s of steps) if (!s.note && !s.to) s.to = s.from;
+  return { startUrl: start?.url || trace.baseUrl, startLabel: start?.label || '', steps };
+}
+
+export const stepText = (s) => (s.note ? `Note: ${s.label}` : s.type === 'click' ? `Click “${s.label}”` : s.type === 'input' ? `Type into “${s.label}”` : s.type === 'change' ? `Change “${s.label}”` : s.type === 'back' ? 'Press browser Back' : s.label);
+
+/** Plain-text steps up to and including step index `upTo` (default: all). */
+export function stepsText(tl, upTo = tl.steps.length - 1) {
+  const lines = tl.steps.slice(0, upTo + 1).map((s) => (s.note ? `   (${s.label})` : `${s.n}. ${stepText(s)}${s.to ? ` → ${s.to.label}` : ''}${s.failed.length ? `  [failed: ${s.failed.join(', ')}]` : ''}${s.errors.length ? `  [error: ${s.errors[0]}]` : ''}`));
+  return `Start at ${tl.startUrl}\n${lines.join('\n')}`;
 }
 
 export { stepMatches };

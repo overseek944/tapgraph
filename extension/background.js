@@ -43,6 +43,16 @@ async function clearAll() {
   await chrome.storage.local.remove(Object.keys(all).filter((k) => k === 'session' || k.startsWith('ev:')));
 }
 
+function loadAndWait(tabId, url) {
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(onUpdate); resolve(); };
+    const onUpdate = (id, info) => { if (id === tabId && info.status === 'complete') done(); };
+    const timer = setTimeout(done, 8000);
+    chrome.tabs.onUpdated.addListener(onUpdate);
+    chrome.tabs.update(tabId, { url });
+  });
+}
+
 /** Mirror the session to a local `tapgraph serve`, so an AI agent can follow along and the trace is saved for the team. */
 async function forward(session, ev) {
   const { settings } = await get('settings');
@@ -69,6 +79,29 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'stop') return respond(await stopRecording());
     if (msg.type === 'export') return respond(await exportTrace());
     if (msg.type === 'clear') return respond(await clearAll());
+    // ---- journal: notes, and returning to an earlier point by replaying the tester's own steps ----
+    if (msg.type === 'mark' && session) {
+      const ts = Date.now();
+      await chrome.storage.local.set({ [`ev:${session.id}:${pad(ts, 14)}:${pad(9999999, 7)}`]: { t: 'mark', label: String(msg.label).slice(0, 200), ts } });
+      return respond(true);
+    }
+    if (msg.type === 'resume' && session) {
+      session.active = true;
+      await chrome.storage.local.set({ session });
+      await chrome.tabs.sendMessage(session.tabId, { type: 'cmd', cmd: 'start' }).catch(() => {});
+      return respond(session);
+    }
+    if (msg.type === 'navigate' && session) {
+      // Through a blank page, so the app really loads from scratch (a hash-only change would not).
+      await loadAndWait(session.tabId, 'about:blank');
+      await loadAndWait(session.tabId, msg.url);
+      return respond(true);
+    }
+    if (msg.type === 'back' && session) { await chrome.tabs.goBack(session.tabId).catch(() => {}); return respond(true); }
+    if (msg.type === 'act' && session) {
+      const res = await chrome.tabs.sendMessage(session.tabId, { type: 'cmd', cmd: 'act', el: msg.el }).catch(() => null);
+      return respond(res || { ok: false });
+    }
     if (msg.type === 'highlight') {
       if (session) await chrome.tabs.sendMessage(session.tabId, { type: 'cmd', cmd: 'highlight', items: msg.items }).catch(() => {});
       return respond(true);

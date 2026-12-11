@@ -26,6 +26,12 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 - [x] `tapgraph serve` hub and `tapgraph mcp`; playbook `agent/COPILOT.md`
 - [x] Demo code model with four hazards; 21 tests including the side panel in a real browser
 
+## Done (v0.3, 2026-12-11): scenarios and the journal
+
+- [x] Cause → effect scenarios generated from the code model; one "scenarios covered n/N" number
+- [x] "May also change" next to each touch point
+- [x] Journal: copy steps to any point, notes, Return here (replay with pauses for typing)
+
 ## Next
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
@@ -38,6 +44,9 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 6. [ ] **Diff in the viewer**: load a baseline graph, colour new/changed/removed screens and actions, and rank charters toward what changed in this build.
 7. [ ] **CI**: `tapgraph crawl` + `build` + `diff` against the main-branch graph on every PR; fail on new JS-error or failed-request findings; publish the HTML map as an artifact.
 
+7a. [ ] **Scenarios per role and per data variant**: repeat each scenario for each role in the model and each listed variant (empty / error / permission-limited), ticked per role from the session's login. Today each scenario counts once.
+7b. [ ] **Three-step chains for shared state**: writer → writer → reader for state with more than one writer.
+7c. [ ] **Saved points across sessions**: name a point in the journal and return to it tomorrow or on a teammate's machine (replay from an exported trace).
 8. [ ] **Agent turns**: let the agent (or the built-in explorer) take the next N untested actions in the tester's own tab, visibly, pausable, stopping whenever a login or a judgement is needed. Deny list and tester confirmation required.
 9. [ ] **Code model in the HTML report** and hazards as first-class charters.
 10. [ ] **Model refresh from a git diff**: re-read only the units a PR touched; show testers "changed in this build" first.

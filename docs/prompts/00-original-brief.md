@@ -46,3 +46,23 @@ The owner's words, verbatim (typos included), from the session that created this
 - **It runs on the team's own Claude subscription** (Claude Code), with a setup anyone can follow.
 - **Every action and interaction is on the agent's radar.** The goal is manual testing that is fully effective.
 - "dump it in github so that anyone can access": pushed to the private repo. Whether "anyone" means making the repo public was left as a question for the owner, because the first brief said to keep it private until decided.
+
+---
+
+## 2026-12-11, third and fourth messages
+
+Asked whether it will work smoothly on 5 to 10 lakh lines of very complicated enterprise code, the answer given was: not yet, with the expected failure points listed, and that no tool can promise "100% effective". The owner replied:
+
+> i dont weant 100% efeective tool i want to a tool that covers 100% QA with all permutations and combinations , it never be like the software has infinite bugs there are always finite bugs its just that humans have limitations..
+>
+> and we dont have to find the bugs for them.. we have to show them the sscenarios and ways to test everything while they are testing manually in the platform URL live ... that pressing this button might also cuase something... and our tool should note down the journeys the user takes so taht user can switch back to state and also note dow what steps they followed so they dont have reproduce the bugs again...
+>
+> we have to make something that work LIVE with mnnual QA and helps them makes and testing faster and easuer ... and we dont have to replace them...
+
+### How this was read
+
+- **The tool's job is scenarios, not bug finding.** Show the tester, live, every scenario and way to test; the tester judges. Error detection stays as a by-product, not the purpose.
+- **Coverage must be a finite list that can reach 100%**, because the software is finite; the limit is human bookkeeping, which is the tool's job.
+- **"Pressing this button might also cause something"**: for each touch point, say what else it affects.
+- **Journal**: note every step the tester takes, so they never have to reconstruct steps for a bug report, and can **switch back to an earlier state**.
+- **Live, on the real platform URL, assisting the tester, never replacing them.**

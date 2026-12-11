@@ -30,6 +30,17 @@ The second brief made the form concrete: **a co-pilot beside the tester during a
 
 Code and observation have different jobs. **Code tells us what exists and what is risky. Only observation of the running UI tells us what was tested.** Neither the crawler nor the code model ever counts as coverage.
 
+## What the tool is for (sharpened 2026-12-11)
+
+**It does not find bugs for testers. It makes sure they can test everything, and never lose their place.**
+
+- **A finite list of scenarios that can reach 100%.** Software is finite; what runs out is a human's ability to keep track. The list is: every touch point, every *cause → effect check* (each action that changes some state × each other screen that shows that state), every journey, every risky sequence. Each entry says why it exists, and each is ticked off by real tester sessions.
+- **"Pressing this may also change…"** Next to each touch point, the other screens its effects reach.
+- **A journal.** Every step is noted as it happens. Steps can be copied at any point, so nobody reconstructs a bug from memory, and the tester can return to any earlier point: the tool presses their own steps again and hands over only for typing.
+- **Live, on the real URL, for a human who stays in charge.**
+
+Honest limit of "100%": it means 100% of that explicit list, which is as complete as the code model. Chains longer than the listed ones, and each scenario repeated per role and per data variant, are not enumerated yet.
+
 ## Who it is for
 
 - Manual QA: a map, a to-do list of untested walks, and credit for what they covered.

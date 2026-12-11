@@ -55,3 +55,12 @@ Live advice needs the same state ids in the side panel as in `graph.json`. The c
 
 ### 2026-12-11 — Hand-rolled MCP server
 The MCP surface needed is three methods. Writing it directly keeps the project dependency-free and readable. Revisit if resources/prompts or HTTP transport are needed.
+
+### 2026-12-11 — "100%" is a finite, explicit list of scenarios
+The owner wants complete coverage of permutations and combinations, on the grounds that software is finite. Literal permutations of every length are not a list anyone can finish, so 100% is defined as: every touch point + every cause → effect check (writer × reader of the same state, generated mechanically from the model) + every journey + every risky sequence. Every entry has a reason, the list is countable, and tester sessions tick it off. Known holes, stated in the docs: no per-role or per-data-variant repetition yet, no chains beyond the listed ones, and it is only as complete as the model's `writes`/`reads`.
+
+### 2026-12-11 — Not a bug finder
+Third brief: "we don't have to find the bugs for them". Error detection stays because it is free and feeds the journal, but nothing is prioritised or worded as the tool judging correctness. The crawler's findings are secondary to scenarios.
+
+### 2026-12-11 — "Return here" replays the tester's own steps and pauses for typing
+Restoring arbitrary app state is impossible from outside; replaying the recorded steps from the session's first URL is possible and honest. Typed values are never recorded (privacy rule), so replay stops at typing steps and asks the tester. It reloads through a blank page so in-memory state is really reset, stops with a message when a step's control is not there, and cannot undo server-side effects. It only ever runs when the tester presses the button.

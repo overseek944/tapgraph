@@ -6,6 +6,14 @@ The tester tests. Beside them, in Chrome's side panel, TapGraph follows every ac
 - **What am I in the middle of?** Journeys and risky sequences from the code model, with the next step and what to watch for.
 - **Did something just break?** JS errors and failed requests appear at once with the exact steps and a copy-ready bug report.
 
+It also keeps the tester's **journal**:
+
+- **Your path**: every step in order, where it led, which request failed. *Copy* gives the exact steps up to any point, ready to paste into a ticket.
+- **Add note** pins a remark to the moment ("total looks wrong").
+- **Return here** takes the app back to any earlier point: it reloads the start page and presses the tester's own recorded steps again, visibly. When a step was typing (which is never recorded), it outlines the field and waits for the tester to fill it in and press Continue. If the app does not respond the same way this time, it stops and says where.
+
+And next to each touch point it says what else that action reaches: **"May also change: Cart, Checkout"**, with a *check the effect* reminder that stays open until the tester has looked.
+
 An AI agent with the codebase open can follow the same session and send hints that only the code can justify.
 
 ```
@@ -81,5 +89,7 @@ Not yet:
 - **The MCP link has been tested at protocol level only**, with a scripted client. It has not yet been run with Claude Code itself.
 - **The setup playbook has been run only on the 150-line demo app.** How good the model is on a huge codebase is unproven; expect to refine `agent/SETUP.md`.
 - The agent cannot act in the tester's browser (no "agent, you try the next five"). The crawler can explore on its own but cannot log in yet.
+- *Return here* replays in the browser only. It cannot undo what earlier steps did on the server (an order already placed stays placed), and it starts from the session's first URL with whatever login the browser still has.
+- Scenario coverage does not yet repeat each scenario per role or per data variant, and does not enumerate chains longer than the listed ones.
 - One tab per session. iframes, shadow DOM, canvas apps, drag and drop and hover menus are not captured.
 - Sessions older than the current one stay in extension storage until cleared; export after each session or use the hub.

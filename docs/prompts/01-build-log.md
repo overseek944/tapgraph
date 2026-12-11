@@ -72,3 +72,15 @@ Append-only. One section per working session: what was asked, what was built, wh
 
 - Site-wide menu links dominate "to try" on every screen; they are now listed after page-body touch points and tagged.
 - The demo model found two hazards (sticky return target, orders after sign out) that never throw an error. The crawler flags the first only as "Sign in does not always lead to the same place" and cannot reach the second at all (it never presses Sign out).
+
+## Session 1, part 3 — 2026-12-11 — v0.3, scenarios and the journal
+
+**Asked**: third and fourth messages in `00-original-brief.md`.
+
+**Built**: cause → effect scenarios generated from `writes`/`reads` (`effectScenarios`), a single "scenarios covered n/N" number in `tapgraph gaps` and the side panel, "May also change" next to touch points, the journal (`timeline`, `stepsText`): copy steps to any point, notes, and *Return here* (replay with pauses for typing).
+
+**Verified**: 23 tests. The side-panel browser test now also returns to step 4 of an 8-step session, checks that the app was driven back through the first steps, fills the coupon when asked, and checks the coupon is applied again.
+
+**Wrong turn**: the first replay navigated with `tabs.update` followed by `tabs.reload`; the reload raced the navigation and reloaded the old hash URL. Fixed by loading `about:blank` first and waiting for each load to complete.
+
+**Not verified**: replay on an app with server-side state, logins that expire, or steps that depend on data created earlier in the session.

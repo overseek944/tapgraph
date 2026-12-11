@@ -1,9 +1,11 @@
 # What the code says exists vs what testers have covered
 
+- **Scenarios covered: 9/41** (touch points + cause→effect checks + journeys + risky sequences)
 - Screens tested: **7/7** (seen at runtime by anyone, crawler included: 7)
 - Touch points tested: **6/18**
 - Journeys completed: **0/3**
 - Risky sequences (hazards) tried: **0/4**
+- Cause → effect checks done: **3/16**
 
 ## Sequences still to walk
 
@@ -14,6 +16,22 @@
 - [journey, critical] **Buy one item** — 0/6 steps
 - [journey, high] **Buy with a coupon** — 1/4 steps
 - [journey, normal] **Change your mind in the cart** — 0/4 steps
+
+## Cause → effect checks still open
+
+- Add to cart on Products, then check Cart. “Add to cart” changes cart.lines, which Cart shows
+- Add to cart on Products, then check Checkout. “Add to cart” changes cart.lines, which Checkout shows
+- Sign out on Products, then check Checkout. “Sign out” changes user, which Checkout shows
+- Add to cart on Product page, then check Products. “Add to cart” changes cart.lines, which Products shows
+- Add one on Cart, then check Products. “Add one” changes cart.lines, which Products shows
+- Add one on Cart, then check Checkout. “Add one” changes cart.lines, which Checkout shows
+- Remove on Cart, then check Products. “Remove” changes cart.lines, which Products shows
+- Remove on Cart, then check Checkout. “Remove” changes cart.lines, which Checkout shows
+- Checkout on Cart, then check Sign in. “Checkout” changes next, which Sign in shows
+- Sign in on Sign in, then check Products. “Sign in” changes user, which Products shows
+- Sign in on Sign in, then check Checkout. “Sign in” changes user, which Checkout shows
+- Place order on Checkout, then check Products. “Place order” changes cart.lines, which Products shows
+- Place order on Checkout, then check Cart. “Place order” changes cart.lines, cart.coupon, which Cart shows
 
 ## Touch points in the code that no tester has used
 

@@ -78,6 +78,48 @@ export function mergeModels(parts) {
   return out;
 }
 
+/**
+ * Cause → effect checks, generated mechanically from the model: for every touch point that
+ * WRITES a piece of state and every OTHER screen that READS it, one scenario
+ * "do the action, then open that screen and check it shows the change".
+ * Together with touch points, journeys and hazards this is the finite, explicit list of
+ * scenarios for the app: it can reach 100%, and every entry says why it exists.
+ */
+export function effectScenarios(model) {
+  const out = new Map();
+  const screens = model?.screens || [];
+  for (const s of screens) {
+    for (const tp of s.touchpoints || []) {
+      for (const st of tp.writes || []) {
+        for (const r of screens) {
+          if (r.id === s.id || !(r.reads || []).includes(st)) continue;
+          const id = `effect:${s.id}:${loose(tp.name)}>${r.id}`;
+          const e = out.get(id);
+          if (e) { if (!e.states.includes(st)) e.states.push(st); continue; }
+          out.set(id, {
+            id, kind: 'effect', name: `${tp.name} on ${s.name || s.id}, then check ${r.name || r.id}`, states: [st],
+            steps: [{ screen: s.id, touch: tp.name, pattern: tp.pattern }, { screen: r.id }],
+          });
+        }
+      }
+    }
+  }
+  return [...out.values()].map((e) => {
+    const [a, b] = e.steps.map((x) => screens.find((s) => s.id === x.screen));
+    return { ...e, why: `“${e.steps[0].touch}” changes ${e.states.join(', ')}, which ${b.name || b.id} shows`, watch: `${b.name || b.id} reflects what you just did on ${a.name || a.id}` };
+  });
+}
+
+/** Screens (by name) that show state this touch point changes: "pressing this may also affect…" */
+export function affectedBy(model, screenIds, tp) {
+  const out = [];
+  for (const r of model?.screens || []) {
+    if (screenIds.includes(r.id)) continue;
+    if ((tp.writes || []).some((st) => (r.reads || []).includes(st))) out.push(r.name || r.id);
+  }
+  return out;
+}
+
 /** Index a model for matching against runtime states. */
 export function indexModel(model) {
   const screens = (model?.screens || []).map((s) => ({ ...s, _route: normRoute(s.route) }));
@@ -88,6 +130,7 @@ export function indexModel(model) {
     sequences: [
       ...(model?.hazards || []).map((h) => ({ ...h, kind: 'hazard' })),
       ...(model?.journeys || []).map((j) => ({ ...j, kind: 'journey' })),
+      ...effectScenarios(model),
     ],
   };
 }
@@ -153,6 +196,7 @@ export function compareExpected(graphs, model, opts = {}) {
 
   const tps = screens.flatMap((s) => s.touchpoints);
   const count = (list, f) => ({ total: list.length, done: list.filter(f).length });
+  const seqDone = sequences.filter((s) => s.status === 'done').length;
   return {
     screens, unexpected, sequences,
     summary: {
@@ -160,6 +204,9 @@ export function compareExpected(graphs, model, opts = {}) {
       touchpoints: count(tps, (t) => t.tested),
       journeys: count(sequences.filter((s) => s.kind === 'journey'), (s) => s.status === 'done'),
       hazards: count(sequences.filter((s) => s.kind === 'hazard'), (s) => s.status === 'done'),
+      effects: count(sequences.filter((s) => s.kind === 'effect'), (s) => s.status === 'done'),
+      // every touch point + every cause→effect check + every journey + every risky sequence
+      scenarios: { total: tps.length + sequences.length, done: tps.filter((t) => t.tested).length + seqDone },
     },
   };
 }
@@ -167,12 +214,16 @@ export function compareExpected(graphs, model, opts = {}) {
 export function gapsMarkdown(cmp) {
   const s = cmp.summary;
   const L = ['# What the code says exists vs what testers have covered', '',
+    `- **Scenarios covered: ${s.scenarios.done}/${s.scenarios.total}** (touch points + cause→effect checks + journeys + risky sequences)`,
     `- Screens tested: **${s.screens.done}/${s.screens.total}** (seen at runtime by anyone, crawler included: ${s.screensSeen.done})`,
     `- Touch points tested: **${s.touchpoints.done}/${s.touchpoints.total}**`,
     `- Journeys completed: **${s.journeys.done}/${s.journeys.total}**`,
-    `- Risky sequences (hazards) tried: **${s.hazards.done}/${s.hazards.total}**`, ''];
-  const open = cmp.sequences.filter((q) => q.status !== 'done');
+    `- Risky sequences (hazards) tried: **${s.hazards.done}/${s.hazards.total}**`,
+    `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}**`, ''];
+  const open = cmp.sequences.filter((q) => q.status !== 'done' && q.kind !== 'effect');
+  const effects = cmp.sequences.filter((q) => q.status !== 'done' && q.kind === 'effect');
   if (open.length) L.push('## Sequences still to walk', '', ...open.map((q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}`), '');
+  if (effects.length) L.push('## Cause → effect checks still open', '', ...effects.map((q) => `- ${q.name}. ${q.why}`), '');
   const never = cmp.screens.filter((x) => !x.seen);
   if (never.length) L.push('## Screens in the code that nobody has reached', '', ...never.map((x) => `- ${x.name} (${x.route})`), '');
   const untested = cmp.screens.filter((x) => x.seen).flatMap((x) => x.touchpoints.filter((t) => !t.tested).map((t) => `- ${t.name} on ${x.name}${t.does ? ` — ${t.does}` : ''}`));

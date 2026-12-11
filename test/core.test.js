@@ -249,3 +249,50 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
   } finally { rl.close(); hub.close(); }
   assert.ok(existsSync(join(dir, 's1.trace.json')), 'the session is saved as a trace for the team map');
 });
+
+test('scenarios: cause→effect checks are generated from who writes and who reads state', async () => {
+  const { effectScenarios, compareExpected } = await import('../src/core/expected.js');
+  const { prepare, advise } = await import('../src/core/live.js');
+  const m = {
+    version: 1,
+    screens: [
+      { id: 'home', name: 'Home', route: '/', reads: ['items'], touchpoints: [{ name: 'Open list' }, { name: 'Settings' }] },
+      { id: 'list', name: 'Item list', route: '/list', reads: ['items'], touchpoints: [{ name: 'Delete', writes: ['items'] }, { name: 'Home' }] },
+      { id: 'settings', name: 'Settings', route: '/settings', touchpoints: [{ name: 'Home' }] },
+    ],
+  };
+  const fx = effectScenarios(m);
+  assert.deepEqual(fx.map((e) => e.id), ['effect:list:delete>home']);       // Delete changes items; Home shows items
+  assert.match(fx[0].why, /changes items, which Home shows/);
+  // not covered by a walk that never deletes; covered once a tester deletes and then goes home
+  assert.deepEqual(compareExpected([buildGraph([manual])], m).summary.effects, { total: 1, done: 0 });
+  const deleted = trace('m3', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }, click(LIST, 'Delete'), { t: 'snapshot', snap: EMPTY }, click(EMPTY, 'Home'), { t: 'snapshot', snap: HOME }]);
+  const cmp = compareExpected([buildGraph([deleted])], m);
+  assert.deepEqual(cmp.summary.effects, { total: 1, done: 1 });
+  assert.deepEqual(cmp.summary.scenarios, { total: 6, done: 4 });           // 5 touch points + 1 effect; Settings and its Home untouched
+  // live: before pressing Delete the tester is told what else it touches; after, the check is in progress
+  const ctx = prepare(null, m);
+  let a = advise(ctx, trace('l', 'manual', deleted.events.slice(0, 3)));
+  assert.deepEqual(a.touchpoints.find((t) => t.label === 'Delete').affects, ['Home']);
+  a = advise(ctx, trace('l', 'manual', deleted.events.slice(0, 5)));
+  const q = a.sequences.find((s) => s.kind === 'effect');
+  assert.equal(q.status, 'in-progress');
+  assert.equal(q.next.screen, 'Home');
+});
+
+test('journal: every step in order with notes, as copy-ready text', async () => {
+  const { prepare, timeline, stepsText } = await import('../src/core/live.js');
+  const t = trace('j', 'manual', [
+    { t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }, { t: 'mark', label: 'list looks short' },
+    { t: 'action', type: 'input', el: el(9, 'textbox', 'Search'), elIndex: -1, before: LIST },
+    click(LIST, 'Delete'), { t: 'request', method: 'DELETE', url: 'http://app.test/api/items/3', status: 500 }, { t: 'snapshot', snap: EMPTY },
+  ]);
+  const tl = timeline(prepare(null, null), t);
+  assert.equal(tl.startUrl, 'http://app.test/');
+  assert.deepEqual(tl.steps.map((s) => (s.note ? 'note' : s.type)), ['click', 'note', 'input', 'click']);
+  assert.equal(tl.steps[3].n, 3);
+  assert.equal(tl.steps[3].el.name, 'Delete');
+  const text = stepsText(tl);
+  assert.match(text, /^Start at http:\/\/app\.test\/\n1\. Click “Open list” → \/list\n {3}\(list looks short\)\n2\. Type into “Search” → \/list\n3\. Click “Delete” → \/list {2}\[failed: DELETE \/api\/items\/:id → 500\]$/);
+  assert.equal(stepsText(tl, 0).split('\n').length, 2);
+});

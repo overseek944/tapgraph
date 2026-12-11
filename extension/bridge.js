@@ -2,14 +2,26 @@
 // and the extension service worker.
 (() => {
   const tell = (cmd, extra) => window.postMessage({ source: 'tapgraph-bridge', cmd, ...extra }, '*');
+  const waiting = new Map(); // replay requests waiting for the agent's answer
+  let seq = 0;
 
   window.addEventListener('message', (m) => {
     if (m.source !== window || !m.data || m.data.source !== 'tapgraph-agent') return;
+    if (m.data.reply) { const done = waiting.get(m.data.reply.id); waiting.delete(m.data.reply.id); if (done) done({ ok: !!m.data.reply.ok }); return; }
+    if (!m.data.ev) return;
     try { chrome.runtime.sendMessage({ type: 'event', ev: m.data.ev }); } catch { /* extension reloaded */ }
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.type === 'cmd') tell(msg.cmd, { items: msg.items });
+  chrome.runtime.onMessage.addListener((msg, _sender, respond) => {
+    if (!msg || msg.type !== 'cmd') return;
+    if (msg.cmd === 'act') {
+      const id = ++seq;
+      waiting.set(id, respond);
+      setTimeout(() => { if (waiting.delete(id)) respond({ ok: false }); }, 3000);
+      tell('act', { id, el: msg.el });
+      return true; // answer comes later
+    }
+    tell(msg.cmd, { items: msg.items });
   });
 
   // A recording survives navigations: ask on every page load whether this tab is being recorded.

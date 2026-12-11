@@ -17,7 +17,11 @@ What the tester sees while testing:
 - every touch point on the current screen marked **never tested / crawler only / tested / done by you / try now** (tested, but never right after what you just did), and outlined on the page;
 - "**You are in the middle of**: *Coupon outlives the item it was applied to*, 2/5. Next: press Continue shopping. Why: `removeLine()` nulls `coupon.lineId`… Watch for: a blank cart";
 - "**Something went wrong**": the JS error or failed request the moment it happens, with the steps and a copy-ready bug report;
-- whole-app progress against the code: screens, touch points, journeys and risky sequences covered.
+- next to each touch point, **what else it may change** ("May also change: Cart, Checkout"), and a *check the effect* reminder until they have looked;
+- **their own path**, step by step: copy exact steps at any point for a ticket, add a note, or **return to any earlier point** (the tool presses their recorded steps again and hands over only for typing);
+- **scenarios covered: n/N** for the whole app, a finite list that can reach 100%: every touch point, every cause → effect check, every journey, every risky sequence.
+
+TapGraph does not test for anyone and does not decide what is a bug. It makes sure a human tester can cover everything and never loses their place.
 
 Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
@@ -25,7 +29,7 @@ Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
 ```bash
 npm install
-npm test          # 21 tests, including a real-browser run of the side panel on the demo shop
+npm test          # 23 tests, including a real-browser run of the side panel on the demo shop
 npm run demo      # crawls the demo shop, records a happy-path test, builds map + charters + report
 ```
 

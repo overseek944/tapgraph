@@ -331,13 +331,29 @@
     return n;
   }
 
+  // ---- replay: press one recorded touch point again, only when the tester asked for it ----
+  const blur = (s) => (s || '').replace(/\d+/g, '#');
+  function act(target) {
+    if (!target) return false;
+    const found = collect().found.filter((el) => !el.disabled);
+    const d = found.map((el) => ({ el, d: describe(el, -1) }));
+    const hit = d.find((x) => x.d.role === target.role && x.d.name === target.name && x.d.struct === target.struct)
+      || d.find((x) => x.d.role === target.role && blur(x.d.name) === blur(target.name) && x.d.struct === target.struct)
+      || d.find((x) => x.d.role === target.role && blur(x.d.name) === blur(target.name));
+    if (!hit) return false;
+    hit.el.scrollIntoView({ block: 'center' });
+    hit.el.click();
+    return true;
+  }
+
   window.addEventListener('message', (m) => {
     if (m.source !== window || !m.data || m.data.source !== 'tapgraph-bridge') return;
+    if (m.data.cmd === 'act') window.postMessage({ source: 'tapgraph-agent', reply: { id: m.data.id, ok: act(m.data.el) } }, '*');
     if (m.data.cmd === 'start') start();
     if (m.data.cmd === 'stop') stop();
     if (m.data.cmd === 'highlight') highlight(m.data.items);
   });
 
-  window.__tapgraph = { version: 1, snapshot, settle, start, stop, highlight, el: (i) => els[i] || null };
+  window.__tapgraph = { version: 1, snapshot, settle, start, stop, highlight, act, el: (i) => els[i] || null };
   if (window.__tapgraphAutoStart) start();
 })();

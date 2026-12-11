@@ -121,5 +121,18 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     const after = await panel.locator('#main').innerText();
     assert.match(after, /Cannot read properties of undefined/);
     assert.match(after, /Copy bug report/);
+
+    // The journal has every step. "Return here" starts over and presses the tester's own steps again,
+    // stopping for the one thing it cannot do: typing.
+    assert.match(after, /YOUR PATH · 8 steps/i);
+    await panel.locator('[data-return]').nth(3).click();              // step 4: Click "Apply coupon"
+    await panel.getByText('Your turn:').waitFor({ timeout: 15000 });
+    assert.match(await panel.locator('#main').innerText(), /fill in “Coupon code”/);
+    assert.equal(await page.locator('table tr').count(), 1, 'steps 1 and 2 were pressed again: the cart has the item');
+    await page.getByPlaceholder('Coupon code').fill('SAVE10');
+    await panel.locator('#replay-go').click();
+    await page.getByText('Coupon SAVE10 applied').waitFor({ timeout: 8000 });
+    await panel.getByText('Returning to an earlier point').waitFor({ state: 'detached', timeout: 8000 });
+    assert.match(await panel.locator('#main').innerText(), /Remove[^\n]*\n[^\n]*\n?May also change: [^\n]*Checkout/);   // Remove changes cart.lines, which Checkout reads
   } finally { server.close(); if (context) await context.close(); }
 });

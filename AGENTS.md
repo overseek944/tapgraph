@@ -15,7 +15,7 @@ Read this first, whether you are a person or an AI agent. `CLAUDE.md` points her
 
 ```bash
 npm install
-npm test                 # 21 tests; the browser ones need Chrome/Chromium (they skip if none)
+npm test                 # 23 tests; the browser ones need Chrome/Chromium (they skip if none)
 npm run demo             # full pipeline on the demo shop, ~2.5 min, writes examples/demo-app/out/
 npm run demo:app         # just the demo shop on http://localhost:4173
 npm run sync:extension   # REQUIRED after editing src/agent/page-agent.js or anything in src/core
@@ -31,6 +31,7 @@ node bin/tapgraph.js help
 - **No build step.** Plain ESM JavaScript with JSDoc types and `// @ts-check`. One runtime dependency family (playwright-core, cytoscape for the offline viewer). Ask before adding more.
 - **One page agent, one core.** `extension/page-agent.js` and `extension/core/` are copies of `src/agent/page-agent.js` and `src/core/`; a test fails if they differ. `src/core` must not use Node or browser APIs.
 - **Code tells what exists and what is risky; only observation counts as tested.** The code model and the crawler never add to coverage.
+- **We do not find bugs for testers; we show them every scenario and keep their place.** Features are judged by whether they make a human tester faster or more complete, never by whether they replace a tester's judgement.
 - **The agent advises, the tester drives.** No tool may expose typed values, and nothing may click in a tester's browser without their explicit action.
 - **Playbooks are product.** `agent/SETUP.md` and `agent/COPILOT.md` are what the AI agent actually does; change them with the same care as code, and record why in `docs/DECISIONS.md`.
 - **Every behaviour change gets a test** in `test/core.test.js` (pure, fast, synthetic traces) and, when it touches the browser, in `test/e2e.test.js`.
