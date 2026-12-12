@@ -77,7 +77,7 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
 
-1. [x] **Minimise repro recipes** (`tasks/01-minimise-recipes.md`). `tapgraph minimise`: delta debugging by replay. The demo's planted error went from a 43-step recipe to 11 steps, replayed twice. Not tried on a real product yet.
+1. [x] **Minimise repro recipes** (`tasks/01-minimise-recipes.md`). `tapgraph minimise`: delta debugging by replay. The demo's planted error went from a 43-step recipe to 11 steps; on Actual a 496-step recipe became 4 (the map's shortest route is tried first).
 2. [ ] *(superseded by item 0)* **Try it on a real app and fix what breaks** (`tasks/02-real-app-trial.md`). Everything so far is validated on a 9-screen demo. Expect to adjust state abstraction defaults, login handling, and crawl budget. Write down every tuning step.
 3. [x] **Auth and setup hooks** (`tasks/03-session-setup.md`). Done in v0.4, except per-role identity in the fine graph. Start crawls logged in (Playwright `storageState`), run a reset hook between sessions (URL or script) so server state does not leak, per-role crawls.
 4. [ ] **Manual-session quality**: detect typed URLs and reloads as their own actions; pause/resume; show the tester live "new ground covered" feedback in the extension popup; label a trace with a ticket.

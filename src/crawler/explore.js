@@ -237,12 +237,27 @@ export async function explore(opts) {
       // Replay mode: press exactly these keys from a fresh session, stop at the first one that is not there.
       let done = 0;
       for (const k of opts.replay) { if (!(await perform(k))) break; done++; }
+      // a request that fails slowly (a host that does not answer) must still land in this trace
+      await page.waitForLoadState('networkidle', { timeout: 4000 }).catch(() => {});
+      await page.waitForTimeout(300);
       trace.meta.replayed = done;
       return trace;
     }
     let phase = 1;
     let spins = 0;
+    // With addresses to open directly, the budget is shared out: a real app is never "finished" from the start
+    // page, so waiting for that would leave every other address looked at and never used.
+    const share = deep.length ? Math.max(8, Math.floor(maxActions / (deep.length + 1))) : Infinity;
+    let since = 0;
+    const openNext = async () => {
+      const link = deep.shift();
+      let target; try { target = new URL(link, url).href; } catch { return; }
+      log(`  opening ${link} directly`);
+      since = actions;
+      await reset(target);
+    };
     while (actions < maxActions && resets < maxActions && spins++ < maxActions * 6) {
+      if (deep.length && actions - since >= share) { await openNext(); continue; }
       const k = untried(cur.id)[0];
       if (k) { await perform(k); continue; }
       const path = plan(cur.id, (id) => untried(id).length > 0);
@@ -261,13 +276,7 @@ export async function explore(opts) {
         }
         continue;
       }
-      if (deep.length) {
-        const link = deep.shift();
-        let target; try { target = new URL(link, url).href; } catch { continue; }
-        log(`  opening ${link} directly`);
-        await reset(target);
-        continue;
-      }
+      if (deep.length) { await openNext(); continue; }
       if (!pairs) break;
       if (phase === 1) { phase = 2; log(`  all single actions tried after ${actions} actions; exploring sequences`); }
       const np = nextPair();

@@ -134,3 +134,9 @@ A real budget app turned 40 screens into 309 states. Not because of anything exo
 ### 2026-12-12 — What the recorder cannot see, the tester ticks
 A shortcut, a drag, a swipe and a hover leave no press to record, so such a touch point could never become "tested" and the total could never reach 100%. Touch points of those kinds now get a "Use it" tick box next to the things to try, and count once ticked. A tick is the tester's word; the report says so by listing them among the hand-ticked scenarios.
 
+### 2026-12-12 — The map's own shortest route is tried before any searching
+On the real product one crawler session is 300 to 500 presses, so the recorded recipe of the only request failure was 496 steps. Delta debugging on that would mean dozens of replays of hundreds of presses. `minimise` first asks the map for the shortest recorded route from where the session started to where the error happened and replays that once; only an error that needs history falls through to the search. 496 steps became 4 after 8 replays. A replay also waits for the network to go quiet at the end: a request to a host that never answers fails seconds later, and without the wait the shortened recipe looked unstable.
+
+### 2026-12-12 — With addresses to open, the crawler shares its budget
+A real app is never "finished" from its start page, so "open the model's addresses when there is nothing left to try" meant they were opened after the budget was gone: looked at, never used. With `--model` or `--deep-links` every address now gets a share of the presses (at least 8).
+

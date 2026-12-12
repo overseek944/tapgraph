@@ -33,6 +33,26 @@ export async function ddmin(items, holds, more = () => true) {
   return keep;
 }
 
+/** the shortest chain of recorded transitions from one state to another (browser back excluded: where it leads depends on history) */
+export function shortcut(g, from, to) {
+  if (from === to) return [];
+  const out = new Map();
+  for (const t of Object.values(g.transitions)) if (t.type !== 'back' && t.from !== t.to) out.set(t.from, [...(out.get(t.from) || []), t]);
+  const seen = new Set([from]);
+  let frontier = [{ id: from, path: [] }];
+  while (frontier.length) {
+    const next = [];
+    for (const n of frontier) for (const t of (out.get(n.id) || []).sort((a, b) => b.count - a.count)) {
+      if (seen.has(t.to)) continue;
+      const path = [...n.path, t];
+      if (t.to === to) return path;
+      seen.add(t.to); next.push({ id: t.to, path });
+    }
+    frontier = next;
+  }
+  return null;
+}
+
 const keyOf = (t) => (t.type === 'back' ? 'nav|back' : t.type === 'fill' ? 'nav|fill' : t.key);
 /** a stable name for a finding across graph rebuilds */
 export const findingId = (f, g) => (f.kind === 'js-error' ? 'js-error|' + f.title : `${f.kind}|${g.transitions[f.transitions[0]]?.key}|${f.detail}`);
@@ -53,11 +73,11 @@ export async function minimise(opts) {
       const steps = f.repro.map((id) => g.transitions[id]);
       const keys = steps.map(keyOf);
       const want = f.kind === 'js-error' ? { msg: f.title.replace(/^JS error: /, '') } : { failed: Object.keys(steps[steps.length - 1].httpErrors) };
-      /** does pressing these keys (indexes into the recipe) end in the same error? */
-      const test = async (idx) => {
+      /** does pressing these steps, from a fresh session, end in the same error? */
+      const test = async (list) => {
         if (replays >= maxReplays) return false;
         replays++;
-        const cand = idx.map((i) => keys[i]);
+        const cand = list.map(keyOf);
         const trace = await explore({ ...(opts.session || {}), url, replay: cand, browser, pairs: false, maxActions: cand.length + 2 }).catch(() => null);
         if (!trace || trace.meta.replayed !== cand.length) return false;
         const rg = buildGraph([trace], g.config);
@@ -66,16 +86,20 @@ export async function minimise(opts) {
         if (!last) return false;
         return want.msg ? last.errors.includes(want.msg) : want.failed.every((x) => x in last.httpErrors);
       };
-      const all = keys.map((_, i) => i);
       const id = findingId(f, g);
-      if (!(await test(all))) { out[id] = { keys, steps: steps.map((t) => t.label), from: keys.length, verifiedRuns: 0, flaky: true }; log(`  ${f.title}: the recorded ${keys.length}-step recipe did not reproduce; left as it is`); continue; }
-      // everything but the last press may go
-      const tail = all[all.length - 1];
-      const keep = await ddmin(all.slice(0, -1), (rest) => test([...rest, tail]), () => replays < maxReplays);
+      const tail = steps[steps.length - 1];
+      // First the cheap guess: the shortest way the map knows from where the session started to where the error
+      // happened. For an error that needs no history this is the answer after one replay instead of hundreds.
+      let base = steps;
+      const direct = shortcut(g, steps[0].from, tail.from);
+      if (direct && direct.length + 1 < steps.length && (await test([...direct, tail]))) base = [...direct, tail];
+      else if (!(await test(steps))) { out[id] = { keys, steps: steps.map((t) => t.label), from: keys.length, verifiedRuns: 0, flaky: true }; log(`  ${f.title}: the recorded ${keys.length}-step recipe did not reproduce; left as it is`); continue; }
+      // then drop whatever else can go; the last press always stays
+      const keep = await ddmin(base.slice(0, -1), (rest) => test([...rest, tail]), () => replays < maxReplays);
       const final = [...keep, tail];
       let ok = 0; for (let i = 0; i < 2; i++) if (await test(final)) ok++;
-      const res = ok === 2 ? final : all;
-      out[id] = { keys: res.map((i) => keys[i]), steps: res.map((i) => steps[i].label), from: keys.length, verifiedRuns: ok, ...(ok === 2 ? {} : { flaky: true }) };
+      const res = ok === 2 ? final : steps;
+      out[id] = { keys: res.map(keyOf), steps: res.map((t) => t.label), from: keys.length, verifiedRuns: ok, ...(ok === 2 ? {} : { flaky: true }) };
       log(`  ${f.title}: ${keys.length} steps -> ${out[id].steps.length}${ok === 2 ? '' : ' (not stable when shortened; kept the long one)'}  [${replays} replays so far]`);
     }
   } finally { await browser.close(); }

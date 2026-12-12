@@ -182,6 +182,9 @@ Same brief ("make it more advanced"), same rule: let the real product say what i
 
 - **Blank addresses.** The second crawl of Actual (300 actions, 44 sessions, with the lazy-page wait) still recorded 11 report pages with nothing on them. Checked by hand: they spin forever when opened without a widget id. New finding kind `blank-screen` reports any address that shows only the site menu.
 
+- **Minimise on the real product**: the one request failure on Actual's map had a 496-step recipe (one crawler session there is 300-500 presses). Added: try the map's shortest route first; wait for slow failures at the end of a replay. 496 → 4 steps in 8 replays.
+- **Crawler budget**: addresses from the model were only opened after the budget was gone. Now every address gets a share. On Actual: 99 → 255 distinct actions (300 vs 400 presses), 1 → 46 sessions that pressed something.
+
 **Verified**: 42 tests (35 core, 7 browser). Demo unchanged: 13 screens, both planted bugs. Version 0.7.0. Maps built before 0.7 must be rebuilt from their traces (`tapgraph build`): state ids changed.
 
 **Not done**: the three new parts were not merged into the Actual model (a full re-read with the corrected playbook is the honest next step, not a patchwork); `minimise` on a real product; whether the 11 report addresses that never load are reachable from the product's own links.

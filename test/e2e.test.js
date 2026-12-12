@@ -47,11 +47,23 @@ test('crawler: explores the demo shop and reaches screens behind actions', opts,
     const tiny = await explore({ url, maxActions: 2, pairs: false, deepLinks: ['#/confirmation', '#/orders'] });
     const seen = new Set(Object.values(buildGraph([tiny]).states).map((s) => s.route));
     assert.ok(seen.has('#/confirmation') && seen.has('#/orders'), 'deep links were opened: ' + [...seen].join(', '));
+    // and with a real budget they are not left for the end: each address gets a share of the presses
+    const shared = await explore({ url, maxActions: 40, pairs: false, deepLinks: ['#/orders', '#/cart'] });
+    const sg = buildGraph([shared]);
+    const firstFrom = (route) => sg.walks.findIndex((w) => sg.states[w.entry]?.route === route && w.steps.length > 0);
+    assert.ok(firstFrom('#/orders') > 0 && firstFrom('#/cart') > 0, 'the crawler pressed things starting from each opened address: ' + sg.walks.map((w) => sg.states[w.entry]?.route + ':' + w.steps.length).join(' '));
   } finally { server.close(); }
 });
 
 test('minimise: a 40-step crawler recipe for an error becomes the few presses that matter', { ...opts, timeout: 420000 }, async () => {
-  const { ddmin, minimise } = await import('../src/crawler/minimise.js');
+  const { ddmin, minimise, shortcut } = await import('../src/crawler/minimise.js');
+  // the map's own shortest route: a 3-step wander from a to d is one recorded press away, and browser back is never used
+  const tr = (from, key, to, extra = {}) => ({ from, key, to, type: 'click', count: 1, ...extra });
+  const small = { transitions: { 1: tr('a', 'x', 'b'), 2: tr('b', 'y', 'c'), 3: tr('c', 'z', 'd'), 4: tr('a', 'q', 'd'), 5: tr('d', 'nav|back', 'e', { type: 'back' }) } };
+  assert.deepEqual(shortcut(small, 'a', 'd').map((t) => t.key), ['q']);
+  assert.deepEqual(shortcut(small, 'b', 'd').map((t) => t.key), ['y', 'z']);
+  assert.equal(shortcut(small, 'a', 'e'), null, 'only reachable by browser back');
+  assert.deepEqual(shortcut(small, 'c', 'c'), []);
   // the search itself, without a browser: only 3 and 7 matter, in that order
   let asked = 0;
   const kept = await ddmin([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], async (r) => { asked++; return r.includes(3) && r.includes(7); });

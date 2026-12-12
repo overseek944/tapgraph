@@ -12,7 +12,7 @@ What has still never happened, in order of how much it matters:
 
 Without the owner, the most valuable next tasks:
 
-1. Run `tapgraph minimise` against a real product (it has only seen the demo shop). Expect trouble where a replay needs data the first run created; `--reset-url` and `--setup` are passed through for that.
+1. `tapgraph minimise` has shortened one real recipe (a request failure, no history needed). It has not met a real error that depends on earlier steps, or one whose replay needs data an earlier run created (`--reset-url` and `--setup` are passed through for that).
 2. Read the whole of Actual again with the corrected playbook (three units were re-read as a sample; see the build log) and compare hazards with the first read.
 3. Finish `tasks/05-verify-hazards.md` for the medium-risk sample (6 need only a long scripted setup).
 
