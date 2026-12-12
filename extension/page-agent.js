@@ -212,6 +212,8 @@
       // h1s first: the first entry is used as the screen's name, and an h2 deep in the page is a poor one
       headings: [...document.querySelectorAll('h1'), ...document.querySelectorAll('h2')].filter(visible).slice(0, 6).map((h) => clean(h.textContent, 60)),
       hasH1: [...document.querySelectorAll('h1')].some(visible),
+      // window width: the same address can render a different layout when narrow
+      vw: window.innerWidth,
       elements: found.map(describe),
     };
   }

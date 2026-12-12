@@ -144,6 +144,13 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await panel.locator('button.chip', { hasText: 'empty' }).click();
     await panel.locator('button.chip.on', { hasText: 'empty' }).waitFor({ timeout: 5000 });
     assert.match(await panel.locator('#main').innerText(), /1\/5 screen variants/);
+    // "Where next": the nearest places with something untested, and how to get there from the empty cart
+    assert.match(text, /WHERE NEXT[\s\S]*steps? away/i);
+    await panel.locator('[data-guide]').first().click();
+    await panel.getByText('Guiding you to').waitFor({ timeout: 5000 });
+    assert.match(await panel.locator('#main').innerText(), /GUIDING YOU TO[\s\S]*press /i);
+    await panel.locator('#guide-stop').click();
+    await panel.getByText('Where next').waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     assert.ok(await page.locator('[data-tapgraph-overlay] > div').count() >= 1, 'untested touch points are outlined on the page');
     // finishing the risky sequence trips the planted bug, and the panel says so with steps

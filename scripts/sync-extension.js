@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const SYNCED = [
   ['src/agent/page-agent.js', 'extension/page-agent.js'],
-  ...['hash', 'fingerprint', 'graph', 'coverage', 'expected', 'live'].map((f) => [`src/core/${f}.js`, `extension/core/${f}.js`]),
+  ...['hash', 'fingerprint', 'graph', 'coverage', 'expected', 'live', 'guide'].map((f) => [`src/core/${f}.js`, `extension/core/${f}.js`]),
 ];
 const root = (p) => fileURLToPath(new URL('../' + p, import.meta.url));
 

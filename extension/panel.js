@@ -2,6 +2,7 @@
 // The engine is src/core (copied to extension/core by `npm run sync:extension`).
 import { prepare, advise, timeline, stepText, stepsText } from './core/live.js';
 import { compareExpected } from './core/expected.js';
+import { nextUp } from './core/guide.js';
 import { buildGraph } from './core/graph.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,8 @@ let showAllSteps = false;
 let saved = null; // a path opened from a trace file: { name, tl }
 /** @type {null | {total:number, at:number, wait?:string, stopped?:string, skipped?:string, go?:() => void, cancel?:boolean}} */
 let replay = null;
+/** @type {null | {kind: 'place'|'seq', id: string}} what the tester asked to be guided to */
+let guide = null;
 let openVariants = false; // the long list of screen situations stays open across refreshes once the tester opens it
 const chips = (list) => list.map((v) => `<button type="button" class="chip${v.seen ? ' on' : ''}" data-variant="${esc(v.variant)}" data-screen="${esc(v.screen)}"${v.seen ? ' disabled' : ''}>${v.seen ? '✓ ' : ''}${esc(v.variant)}</button>`).join('');
 
@@ -41,6 +44,25 @@ function comboSection(groups) {
     const left = g.rows.filter((r) => !r.seen).length;
     return `<section><h2>Combinations to try · ${esc(g.form)} · ${left} of ${g.rows.length} left</h2><p class="muted">${g.factors.length > 1 ? 'Every value of each control together with every value of each other control, in the fewest rows.' : 'Each value once.'} Set the form like one row, submit or apply it, then tick the row.</p><table class="combo"><thead><tr>${g.factors.map((f) => `<th>${esc(f)}</th>`).join('')}<th></th></tr></thead><tbody>${g.rows.map((r) => `<tr class="${r.seen ? 'seen' : ''}">${r.values.map((v) => `<td>${esc(v)}</td>`).join('')}<td><button type="button" class="chip${r.seen ? ' on' : ''}" data-check="${esc(r.id)}"${r.seen ? ' disabled' : ''}>${r.seen ? '✓' : 'Tried'}</button></td></tr>`).join('')}</tbody></table></section>`;
   }).join('');
+}
+
+/** how to get somewhere: recorded actions first; a route only the code suggests is marked */
+const routeText = (r) => (r.distance === 0 ? 'you are there'
+  : r.distance === null ? `nobody has been there yet${r.address ? `; its address is ${esc(r.address)}` : ''}`
+    : `<ol class="route">${r.steps.map((l) => `<li>press <strong>${esc(l.press)}</strong> <span class="muted">→ ${esc(l.to)}</span></li>`).join('')}</ol>${r.fromCode ? '<span class="muted">This route comes from the code; nobody has taken it yet.</span>' : ''}`);
+const openText = (o) => [o.touchpoints && `${o.touchpoints} touch point${o.touchpoints > 1 ? 's' : ''}`, o.probes && `${o.probes} thing${o.probes > 1 ? 's' : ''} to try`, o.combos && `${o.combos} combination${o.combos > 1 ? 's' : ''}`, o.variants && `${o.variants} situation${o.variants > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+
+/** "Where next": the nearest untested ground and the sequences nobody has finished, with the way there */
+function nextSection(n) {
+  if (!n || (!n.places.length && !n.sequences.length && !n.otherLayout)) return '';
+  const pinned = guide && (guide.kind === 'place' ? n.all.places.find((p) => p.screen === guide.id) : n.all.sequences.find((q) => q.id === guide.id));
+  if (guide && (!pinned || pinned.distance === 0)) guide = null;   // arrived, or it is finished
+  if (guide && pinned) {
+    return `<section class="seq"><div class="row"><h2 class="grow">Guiding you to</h2><button type="button" id="guide-stop">Stop</button></div><h3>${esc(pinned.name)}</h3>${guide.kind === 'place' ? `<p class="muted">${esc(openText(pinned.open))} open there</p>` : `<p class="muted">starts with ${pinned.start.touch ? `“${esc(pinned.start.touch)}” on ` : ''}${esc(pinned.start.screen)}${pinned.needs ? ` · needs: ${esc(pinned.needs)}` : ''}</p>`}${routeText(pinned)}</section>`;
+  }
+  const place = (p) => `<li><div class="row"><span class="grow"><strong>${esc(p.name)}</strong> <span class="muted">${p.distance === null ? 'not reached by anyone' : p.distance + (p.distance === 1 ? ' step away' : ' steps away')}</span></span>${p.distance ? `<button type="button" data-guide="place" data-id="${esc(p.screen)}">Guide me</button>` : ''}</div><span class="does">${esc(openText(p.open))}${p.examples.length ? ': ' + esc(p.examples.join('; ')) : ''}</span>${p.distance === null && p.address ? `<span class="does also">Address: ${esc(p.address)}</span>` : ''}</li>`;
+  const seq = (q) => `<li><div class="row"><span class="grow"><span class="pill ${q.kind === 'hazard' ? 'hz' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.distance === null ? 'start not reached by anyone' : q.distance === 0 ? 'starts here' : q.distance + (q.distance === 1 ? ' step away' : ' steps away')}</span></span>${q.distance ? `<button type="button" data-guide="seq" data-id="${esc(q.id)}">Guide me</button>` : ''}</div>${q.needs ? `<span class="does also">Needs: ${esc(q.needs)}</span>` : ''}</li>`;
+  return `<section><h2>Where next</h2>${n.places.length ? `<p class="muted">Nearest places with something untested (${n.placesTotal} in all${n.unreachable ? `, ${n.unreachable} that nobody has reached` : ''})</p><ul>${n.places.map(place).join('')}</ul>` : ''}${n.sequences.length ? `<p class="muted" style="margin-top:8px">Sequences nobody has finished (${n.sequencesTotal}), most important first</p><ul>${n.sequences.map(seq).join('')}</ul>` : ''}${n.otherLayout ? `<p class="does also" style="margin-top:8px">Only in the ${esc(n.otherLayout.layout)} layout (window ${n.otherLayout.layout === 'narrow' ? 'under' : 'at least'} ${n.otherLayout.narrowBelow} px wide): ${esc([n.otherLayout.touchpoints && n.otherLayout.touchpoints + ' touch points', n.otherLayout.probes && n.otherLayout.probes + ' things to try', n.otherLayout.sequences && n.otherLayout.sequences + ' sequences'].filter(Boolean).join(', '))}. Resize the window to work on them.</p>` : ''}</section>`;
 }
 
 function touchList(items) {
@@ -74,6 +96,7 @@ function render(a, session) {
   const seqCard = (q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : q.kind === 'effect' ? 'CHECK THE EFFECT' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.done}/${q.total}</span><div class="bar"><i style="width:${Math.round(q.done / q.total * 100)}%"></i></div>${q.kind === 'effect' ? `<p>Next: open <strong>${esc(q.next.screen)}</strong> and check it shows the change</p>` : q.next ? `<p>Next: ${q.next.touch ? `press <strong>${esc(q.next.touch)}</strong> on ${esc(q.next.screen)}` : `get to <strong>${esc(q.next.screen)}</strong> (for example with browser Back)`}</p>` : ''}${q.why ? `<span class="does">Why: ${esc(q.why)}</span>` : ''}${q.watch ? `<span class="does">Watch for: ${esc(q.watch)}</span>` : ''}${q.needs ? `<span class="does also">Needs: ${esc(q.needs)}</span>` : ''}</li>`;
   if (active.length) H.push(`<section class="seq"><h2>You are in the middle of</h2><ul>${active.slice(0, 6).map(seqCard).join('')}</ul>${active.length > 6 ? `<details><summary class="muted">${active.length - 6} more</summary><ul>${active.slice(6).map(seqCard).join('')}</ul></details>` : ''}</section>`);
   if (startable.length) H.push(`<section><h2>You could start from here</h2><ul>${startable.map(seqCard).join('')}</ul></section>`);
+  const NEXT_SLOT = H.push('') - 1;   // "Where next" goes here once the whole-app comparison below is done
 
   // page-body touch points first; the site menu is on every screen and can wait
   const todo = a.touchpoints.filter((t) => t.status === 'new' || t.status === 'crawled' || t.seq || (t.probes || []).some((p) => !p.seen)).sort((x, y) => (x.region === 'main' ? 0 : 1) - (y.region === 'main' ? 0 : 1));
@@ -99,6 +122,13 @@ function render(a, session) {
   if (store.model) {
     const g = [buildGraphSafe()].filter(Boolean);
     const cmp = compareExpected([...(store.map ? [store.map] : []), ...g], store.model);
+    if (ctx) {
+      const n = /** @type {any} */ (nextUp(ctx, cmp, a.screen, { limit: 4 }));
+      n.all = guide ? nextUp(ctx, cmp, a.screen, { limit: 1e6 }) : n;
+      const html = nextSection(n);
+      // right under "You are on" and anything in progress: it answers "what now?"
+      H[NEXT_SLOT] = html;
+    }
     const open = cmp.sequences.filter((q) => q.status !== 'done');
     const never = cmp.screens.filter((s) => !s.seen);
     H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.probes.total ? `${cmp.summary.probes.done}/${cmp.summary.probes.total} things to try · ` : ''}${cmp.summary.combos.total ? `${cmp.summary.combos.done}/${cmp.summary.combos.total} combinations · ` : ''}${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
@@ -203,6 +233,8 @@ $('main').addEventListener('click', (e) => {
   if (e.target.dataset.return) returnTo(Number(e.target.dataset.return), tl);
   if (e.target.dataset.returnSaved) returnTo(Number(e.target.dataset.returnSaved), saved.tl);
   if (e.target.id === 'close-saved') { saved = null; render(lastAdvice, store.session); }
+  if (e.target.dataset.guide) { guide = { kind: e.target.dataset.guide === 'seq' ? 'seq' : 'place', id: e.target.dataset.id }; render(lastAdvice, store.session); }
+  if (e.target.id === 'guide-stop') { guide = null; render(lastAdvice, store.session); }
   if (e.target.dataset.check) send({ type: 'check', id: e.target.dataset.check }).then(refreshSoon);
   if (e.target.dataset.variant) send({ type: 'variant', screen: e.target.dataset.screen, variant: e.target.dataset.variant }).then(refreshSoon);
   if (e.target.id === 'add-note') { const v = $('note').value.trim(); if (v) send({ type: 'mark', label: v }).then(refreshSoon); }

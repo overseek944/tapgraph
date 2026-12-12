@@ -32,6 +32,12 @@ export const TOOLS = [
     call: (api) => api('/gaps'),
   },
   {
+    name: 'next',
+    description: 'Where the tester could go next from where they are: the nearest places with untested touch points, things to try or combinations, and the journeys and risky sequences nobody has finished, each with the steps to get there (recorded routes first; routes that only the code suggests are marked fromCode). Use it to pick ONE suggestion for a hint.',
+    inputSchema: { type: 'object', properties: { n: { type: 'number', description: 'how many of each, default 5' } } },
+    call: (api, a) => api(`/next?n=${Number(a.n) || 5}`),
+  },
+  {
     name: 'hint',
     description: 'Show a short message to the tester in their side panel. Use it for one concrete suggestion at a time: what to try next and what to watch for, or a request (for example: "please sign in as an admin, I cannot see credentials"). Max 600 characters. Do not repeat what the panel already shows.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
@@ -55,7 +61,7 @@ export function runMcp(opts = {}) {
     try { msg = JSON.parse(line); } catch { return; }
     const { id, method, params } = msg;
     if (id === undefined) return; // notification
-    if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'tapgraph', version: '0.5.0' } });
+    if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'tapgraph', version: '0.6.0' } });
     if (method === 'ping') return reply(id, {});
     if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ call, ...t }) => t) });
     if (method === 'tools/call') {

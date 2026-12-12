@@ -242,7 +242,7 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
   const post = (events) => fetch(hub.url + '/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: { id: 's1', baseUrl: 'http://app.test/' }, events }) });
   try {
     assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'tapgraph');
-    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['live', 'wait_for_activity', 'history', 'gaps', 'hint']);
+    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['live', 'wait_for_activity', 'history', 'gaps', 'next', 'hint']);
     assert.equal((await call('live')).ready, false);
     const waiting = call('wait_for_activity', { since: 0, timeout_seconds: 10 });
     await post([{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]);
@@ -251,6 +251,9 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
     assert.deepEqual(live.screen.code.map((c) => c.screen), ['list']);
     assert.deepEqual((await call('history', { n: 5 })).map((h) => h.action), ['Open list']);
     assert.equal((await call('gaps')).screensNeverReached[0].name, 'Billing');
+    const nx = await call('next', { n: 3 });                          // the agent asks where the tester could go from here
+    assert.equal(nx.at.route, '/list');
+    assert.ok(nx.places.length >= 1 && nx.places.every((p) => 'distance' in p && 'open' in p));
     await call('hint', { text: 'Press Delete, then go Home and reopen the list.' });
     assert.equal((await (await fetch(hub.url + '/hints')).json())[0].text, 'Press Delete, then go Home and reopen the list.');
     assert.equal((await fetch(hub.url + '/live', { headers: { origin: 'https://evil.example' } })).status, 403);
@@ -487,4 +490,93 @@ test('probes and all-pairs combinations: generated from the model, ticked by the
   assert.deepEqual(a.screen.combos[0].factors, ['Delivery', 'Gift wrap']);
   assert.equal(a.screen.combos[0].rows.filter((r) => r.seen).length, 1);
   assert.equal(a.sequences.find((q) => q.id === 'h').needs, 'two users');
+});
+
+test('where next: nearest untested ground first, recorded routes before routes that only the code suggests', async () => {
+  const { compareExpected } = await import('../src/core/expected.js');
+  const { prepare } = await import('../src/core/live.js');
+  const { nextUp, distances, legsTo } = await import('../src/core/guide.js');
+  const m = { version: 1, screens: [
+    { id: 'home', name: 'Home', route: '/', touchpoints: [{ name: 'List', goesTo: 'list' }, { name: 'Settings', goesTo: 'settings' }] },
+    { id: 'list', name: 'Item list', route: '/list', touchpoints: [{ name: 'Open item', goesTo: 'item' }, { name: 'Delete', probes: [{ try: 'Delete the last one' }] }] },
+    { id: 'item', name: 'Item', route: '/items/:id', touchpoints: [{ name: 'Rename' }] },
+    { id: 'settings', name: 'Settings', route: '/settings', touchpoints: [{ name: 'Save' }, { name: 'Advanced', goesTo: 'advanced' }] },
+    { id: 'advanced', name: 'Advanced settings', route: '/settings/advanced', touchpoints: [{ name: 'Reset' }] },
+    { id: 'island', name: 'Island', route: '/island/:id', touchpoints: [{ name: 'Wave' }] },
+  ], hazards: [{ id: 'reset-then-rename', risk: 'high', why: 'w', needs: 'an item', steps: [{ screen: 'advanced', touch: 'Reset' }, { screen: 'item', touch: 'Rename' }] }],
+    journeys: [{ id: 'tidy', priority: 'normal', steps: [{ screen: 'list', touch: 'Delete' }] }] };
+  // the team map: a tester went Home -> List -> Item, and Home -> Settings. Nobody opened Advanced.
+  const H = snap('/', ['List', 'Settings']); const L = snap('/list', ['Open item', 'Delete']); const I = snap('/items/7', ['Rename']); const S = snap('/settings', ['Save', 'Advanced']);
+  const team = trace('t', 'manual', [{ t: 'snapshot', snap: H }, click(H, 'List'), { t: 'snapshot', snap: L }, click(L, 'Open item'), { t: 'snapshot', snap: I },
+    { t: 'reset' }, { t: 'snapshot', snap: H }, click(H, 'Settings'), { t: 'snapshot', snap: S }]);
+  const map = buildGraph([team]);
+  const ctx = prepare(map, m);
+  const here = Object.values(map.states).find((s) => s.route === '/');
+  const d = distances(map, here);
+  const item = Object.values(map.states).find((s) => s.route === '/items/:id');
+  assert.deepEqual(legsTo(map, d, item.id).map((l) => l.press), ['List', 'Open item']);
+
+  const n = nextUp(ctx, compareExpected([map], m), here);
+  const by = Object.fromEntries(n.places.map((p) => [p.screen, p]));
+  assert.equal(n.here, null, 'everything on Home was pressed');
+  assert.deepEqual(n.places.map((p) => p.screen), ['list', 'settings', 'item', 'advanced', 'island'], 'nearest first; a recorded route beats a route from the code; unreachable last');
+  assert.equal(by.list.distance, 1);
+  assert.deepEqual(by.list.open, { touchpoints: 1, probes: 1, combos: 0, variants: 0 });   // Delete was never pressed, and has a probe
+  assert.deepEqual(by.item.steps.map((l) => l.press), ['List', 'Open item']);
+  assert.equal(by.item.fromCode, false);
+  assert.deepEqual([by.advanced.distance, by.advanced.fromCode, by.advanced.steps.map((l) => l.press)], [2, true, ['Settings', 'Advanced']], 'nobody has been there: the code says how');
+  assert.deepEqual([by.island.distance, by.island.address], [null, null], 'no route at all, and its address has a parameter');
+  assert.equal(by.settings.address, '/settings');
+  // sequences: by importance, then by how far their first step is
+  assert.deepEqual(n.sequences.map((q) => [q.id, q.distance, q.needs]), [['reset-then-rename', 2, 'an item'], ['tidy', 1, undefined]]);
+  assert.deepEqual(n.sequences[0].start, { screen: 'Advanced settings', touch: 'Reset' });
+});
+
+test('layouts: one address, two screens; a click in the wide window does not tick the narrow menu', async () => {
+  const { indexModel, compareExpected, lintModel } = await import('../src/core/expected.js');
+  const { prepare } = await import('../src/core/live.js');
+  const { nextUp } = await import('../src/core/guide.js');
+  const m = { version: 1, app: { narrowBelow: 512 }, screens: [
+    { id: 'payees', name: 'Payees', route: '/payees', when: 'wide', touchpoints: [{ name: 'Merge' }] },
+    { id: 'payees-narrow', name: 'Payees (narrow)', route: '/payees', when: 'narrow', touchpoints: [{ name: 'Swipe to delete' }] },
+  ], components: [
+    { id: 'sidebar', usedBy: 'all', when: 'wide', touchpoints: [{ name: 'Reports' }] },
+    { id: 'tabs', usedBy: 'all', when: 'narrow', touchpoints: [{ name: 'Reports' }, { name: 'More' }] },
+    { id: 'help', usedBy: 'all', touchpoints: [{ name: 'Help' }] },
+  ], hazards: [{ id: 'swipe', why: 'w', steps: [{ screen: 'payees-narrow', touch: 'Swipe to delete' }] }] };
+  assert.deepEqual(lintModel(m), [], 'declared alternatives are neither twins nor a shared address');
+  const noBreakpoint = lintModel({ ...m, app: {} }).join('\n');
+  assert.match(noBreakpoint, /app\.narrowBelow/);
+  const idx = indexModel(m);
+  const wide = { route: '/payees', vw: 1400 }; const narrow = { route: '/payees', vw: 390 }; const unknown = { route: '/payees' };
+  const who = (st) => idx.touched('Reports', st).map((h) => h.owner.id);
+  assert.deepEqual([who(wide), who(narrow), who(unknown)], [['sidebar'], ['tabs'], ['sidebar', 'tabs']]);
+  assert.deepEqual(idx.screensFor(wide).map((s) => s.id), ['payees']);
+  assert.deepEqual(idx.screensFor(narrow).map((s) => s.id), ['payees-narrow']);
+
+  const W = { ...snap('/payees', ['Merge', 'Reports', 'Help']), vw: 1400 };
+  const t = trace('w', 'manual', [{ t: 'snapshot', snap: W }, click(W, 'Reports'), { t: 'snapshot', snap: { ...snap('/payees', ['Merge', 'Reports', 'Help', 'x']), vw: 1400 } }]);
+  const g = buildGraph([t]);
+  const cmp = compareExpected([g], m);
+  assert.deepEqual(cmp.screens.map((s) => [s.id, s.tested]), [['payees', true], ['payees-narrow', false]]);
+  assert.deepEqual(cmp.components.map((c) => [c.id, c.touchpoints.filter((x) => x.tested).length]), [['sidebar', 1], ['tabs', 0], ['help', 0]]);
+  // the guide does not send a wide-window tester to the narrow menu; it says what is waiting there
+  const here = Object.values(g.states)[0];
+  const n = nextUp(prepare(g, m), cmp, here);
+  assert.deepEqual(n.otherLayout, { layout: 'narrow', narrowBelow: 512, touchpoints: 3, probes: 0, combos: 0, sequences: 1 });
+  assert.deepEqual(n.here.open.touchpoints, 2);                                  // Merge and Help
+  assert.equal(n.sequences.length, 0);
+
+  // a unit that only renders narrow says so once; the merge stamps its controls, also on a screen it shares with a wide unit
+  const { mergeModels } = await import('../src/core/expected.js');
+  const merged = mergeModels([
+    { version: 1, app: { narrowBelow: 512 }, screens: [{ id: 'budget', route: '/budget', touchpoints: [{ name: 'Save' }, { name: 'Copy last month' }] }] },
+    { version: 1, when: 'narrow', screens: [{ id: 'budget', route: '/budget', touchpoints: [{ name: 'Save' }, { name: 'Open sheet' }] }], components: [{ id: 'tabs', usedBy: ['budget'], touchpoints: [{ name: 'More' }] }] },
+  ]);
+  assert.deepEqual(merged.screens[0].touchpoints.map((t) => [t.name, t.when]), [['Save', undefined], ['Copy last month', undefined], ['Save', 'narrow'], ['Open sheet', 'narrow']]);
+  assert.equal(merged.components[0].when, 'narrow');
+  const mi = indexModel(merged);
+  assert.deepEqual(mi.touched('Save', { route: '/budget', vw: 1400 }).map((h) => h.tp.when), [null]);
+  assert.deepEqual(mi.touched('Save', { route: '/budget', vw: 400 }).map((h) => h.tp.when).sort(), ['narrow', null].sort(), 'narrow window: the unmarked one may be shared, so both count');
+  assert.deepEqual(mi.touched('Open sheet', { route: '/budget', vw: 1400 }), []);
 });

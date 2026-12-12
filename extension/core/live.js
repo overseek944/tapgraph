@@ -72,7 +72,7 @@ export function advise(ctx, trace) {
   const st = stateOf(snap, cfg);
   const last = walk[walk.length - 1] || null;
   const mapOut = map ? Object.values(map.transitions).filter((t) => t.from === st.id) : [];
-  const modelScreens = idx.screensForRoute(st.route);
+  const modelScreens = idx.screensFor(st);
   const minePairs = new Set(walk.slice(1).map((id, i) => walk[i] + '>' + id));
 
   // probes and combinations the tester (or a teammate, in the map) already ticked
@@ -143,7 +143,7 @@ export function advise(ctx, trace) {
     screen: {
       id: st.id, label: nice((map?.states[st.id] || sg.states[st.id])?.label || st.label, modelScreens), route: st.route, url: snap.url,
       known: !!map?.states[st.id], testedBefore: !!(map?.states[st.id] && ['manual', 'playwright'].some((s) => map.states[st.id].sources[s])),
-      dialog: st.dialog || null,
+      dialog: st.dialog || null, vw: st.vw || null, layout: idx.layoutOf(st),
       inModel: modelScreens.map((s) => s.name || s.id), modelLoaded: ctx.hasModel,
       blocker: snap.blocker || null,
       // variants of this screen from the code model; the tester ticks the one in front of them

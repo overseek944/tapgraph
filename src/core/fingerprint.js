@@ -180,7 +180,7 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   if (snap.dialog) label += ' › ' + snap.dialog;
 
   return {
-    id, fullId, screenId, route, label, dialog: snap.dialog || null, keys: sorted, actions: [...actions.values()],
+    id, fullId, screenId, route, label, dialog: snap.dialog || null, vw: snap.vw || null, keys: sorted, actions: [...actions.values()],
     context: { id: hash(ctx.join('\n')), keys: ctx },
     keyOf: (elIndex, el) => {
       const e = elements.find((x) => x.i === elIndex) || el;

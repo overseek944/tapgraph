@@ -31,7 +31,18 @@ export function normRoute(route) {
   return hash === '/' ? path : (path === '/' ? '' : path) + '#' + hash;
 }
 
-const loose = (s) => normName(String(s || '').replace(/\(any of \d+\)/i, '').replace(/^(Change|Type in) /, '')).toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
+// The same few thousand names are compared millions of times while a tester works: remember the result.
+const looseCache = new Map();
+const loose = (s) => {
+  const k = String(s || '');
+  let v = looseCache.get(k);
+  if (v === undefined) {
+    v = normName(k.replace(/\(any of \d+\)/i, '').replace(/^(Change|Type in) /, '')).toLowerCase().replace(/[^a-z0-9#]+/g, ' ').trim();
+    if (looseCache.size > 100000) looseCache.clear();
+    looseCache.set(k, v);
+  }
+  return v;
+};
 const looseEq = (a, b) => !!a && !!b && (a === b || a.includes(b) || b.includes(a));
 /**
  * How well a recorded label fits a touch-point name: 1 = the same words, below 1 = one contains the other
@@ -47,6 +58,9 @@ const fit = (l, n) => {
 const MIN_FIT = 0.5;
 /** keep only the best-fitting candidates */
 const best = (scored) => { const top = Math.max(0, ...scored.map((x) => x.score)); return top >= MIN_FIT ? scored.filter((x) => x.score === top).map((x) => x.x) : []; };
+
+/** `when` on a screen or component: only two words mean something to the matcher */
+const layoutWord = (w) => (w === 'narrow' || w === 'wide' ? w : null);
 
 const PROBES = ['\u0001zq', 'Save', '7'];
 const broadCache = new Map();
@@ -123,7 +137,12 @@ export function validateModel(m, opts = {}) {
 export function mergeModels(parts, opts = {}) {
   const warn = (m) => { if (opts.warnings) opts.warnings.push(m); };
   const out = { version: 1, app: {}, screens: [], components: [], state: [], journeys: [], hazards: [] };
-  for (const p of parts) {
+  for (const raw of parts) {
+    // A unit that only renders in one layout (a mobile/ directory) says so once, at the top of its part.
+    const w = layoutWord(raw.when);
+    const p = !w ? raw : { ...raw,
+      screens: (raw.screens || []).map((sc) => ({ ...sc, touchpoints: (sc.touchpoints || []).map((t) => (t.when ? t : { ...t, when: w })) })),
+      components: (raw.components || []).map((c) => (c.when ? c : { ...c, when: w })) };
     Object.assign(out.app, p.app || {});
     // what the setup agent says it did not read, and routes it decided are not screens: kept, so the gaps are on record
     for (const k of ['notRead', 'notScreens']) if (Array.isArray(p[k]) && p[k].length) out[k] = [...(out[k] || []), ...p[k]];
@@ -135,7 +154,7 @@ export function mergeModels(parts, opts = {}) {
         if (key === 'screens' || key === 'components') {
           // several units describe the same screen: unite what they found
           const tps = [...(old.touchpoints || [])];
-          for (const t of item.touchpoints || []) if (!tps.some((x) => loose(x.name) === loose(t.name) && (x.dialog || '') === (t.dialog || ''))) tps.push(t);
+          for (const t of item.touchpoints || []) if (!tps.some((x) => loose(x.name) === loose(t.name) && (x.dialog || '') === (t.dialog || '') && (x.when || '') === (t.when || ''))) tps.push(t);
           const uni = (f) => { const seen = new Set(); return [...(old[f] || []), ...(item[f] || [])].filter((v) => { const k = f === 'variants' ? loose(v) : v; if (seen.has(k)) return false; seen.add(k); return true; }); };
           out[key][i] = { ...old, ...item, touchpoints: tps, reads: uni('reads'), ...(old.variants || item.variants ? { variants: uni('variants') } : {}), ...(old.roles || item.roles ? { roles: uni('roles') } : {}),
             ...(key === 'components' && old.usedBy !== 'all' && item.usedBy !== 'all' ? { usedBy: uni('usedBy') } : key === 'components' ? { usedBy: 'all' } : {}),
@@ -167,14 +186,14 @@ export function indexModel(model) {
   const screens = (model?.screens || []).map((s) => ({ ...s, _route: normRoute(s.route), _routes: [s.route, ...(s.routes || [])].map(normRoute) }));
   const byId = new Map(screens.map((s) => [s.id, s]));
   const allIds = screens.map((s) => s.id);
-  const prep = (tp) => ({ ...tp, _loose: loose(tp.name) });
-  const comps = (model?.components || []).map((c) => ({ id: c.id, name: c.name || c.id, kind: 'component', screens: c.usedBy === 'all' ? allIds : (c.usedBy || []).filter((id) => byId.has(id)), dialog: c.dialog || null, roles: [], reads: c.reads || [], tps: (c.touchpoints || []).map((t) => prep({ ...t, ...(c.dialog && !t.dialog ? { dialog: c.dialog } : {}) })) }));
+  const prep = (tp) => ({ ...tp, _loose: loose(tp.name), when: layoutWord(tp.when) });
+  const comps = (model?.components || []).map((c) => ({ id: c.id, name: c.name || c.id, kind: 'component', when: layoutWord(c.when), screens: c.usedBy === 'all' ? allIds : (c.usedBy || []).filter((id) => byId.has(id)), dialog: c.dialog || null, roles: [], reads: c.reads || [], tps: (c.touchpoints || []).map((t) => prep({ ...t, ...(c.dialog && !t.dialog ? { dialog: c.dialog } : {}) })) }));
   // A screen file is often a thin wrapper, and the agent that read it lists controls that really live in a
   // component read by someone else. The same name in the same dialog is the same control: the component keeps it.
   const inComp = new Map(allIds.map((id) => [id, new Set()]));
-  for (const c of comps) for (const sid of c.screens) for (const t of c.tps) inComp.get(sid).add(t._loose + '\u0001' + (t.dialog || ''));
+  for (const c of comps) for (const sid of c.screens) for (const t of c.tps) inComp.get(sid).add(t._loose + '\u0001' + (t.dialog || '') + '\u0001' + (t.when || c.when || ''));
   const owners = [
-    ...screens.map((s) => ({ id: s.id, name: s.name || s.id, kind: 'screen', screens: [s.id], dialog: null, roles: s.roles || [], reads: s.reads || [], tps: (s.touchpoints || []).filter((t) => !t.from).map(prep).filter((t) => !inComp.get(s.id).has(t._loose + '\u0001' + (t.dialog || ''))) })),
+    ...screens.map((s) => ({ id: s.id, name: s.name || s.id, kind: 'screen', when: layoutWord(s.when), screens: [s.id], dialog: null, roles: s.roles || [], reads: s.reads || [], tps: (s.touchpoints || []).filter((t) => !t.from).map(prep).filter((t) => !inComp.get(s.id).has(t._loose + '\u0001' + (t.dialog || '') + '\u0001' + (t.when || layoutWord(s.when) || ''))) })),
     ...comps,
   ].filter((o) => o.screens.length);
   /** screen id -> every touch point a tester can meet there, with its owner */
@@ -191,12 +210,36 @@ export function indexModel(model) {
     cache.set(route, hit);
     return hit;
   };
+  // Layout. One address can be two different screens (a table when wide, a list of cards when narrow).
+  // The model says which with `when`, the app's breakpoint is `app.narrowBelow`, and every recorded state
+  // knows its window width. Without all three, nothing is filtered.
+  const narrowBelow = Number(model?.app?.narrowBelow) || 0;
+  const layoutOf = (state) => (narrowBelow && state && state.vw ? (state.vw < narrowBelow ? 'narrow' : 'wide') : null);
+  const fits = (owner, layout) => !layout || !owner.when || owner.when === layout;
+  const whenOf = new Map(screens.map((s) => [s.id, layoutWord(s.when)]));
+  /** the model screens a recorded state is, taking its layout into account */
+  const screensFor = (state) => {
+    const all = screensForRoute(state.route); const layout = layoutOf(state);
+    if (!layout) return all;
+    const ok = all.filter((s) => !whenOf.get(s.id) || whenOf.get(s.id) === layout);
+    return ok.length ? ok : all;
+  };
   /** model touch points that a recorded action (label, from-state) performs */
+  const touchedMemo = new Map();
   const touched = (label, state) => {
+    const k = label + '\u0001' + state.route + '\u0001' + (state.dialog || '') + '\u0001' + (layoutOf(state) || '');
+    let v = touchedMemo.get(k);
+    if (!v) { v = touchedNow(label, state); touchedMemo.set(k, v); }
+    return v;
+  };
+  const touchedNow = (label, state) => {
     const l = loose(label); const scored = [];
     const weak = [];
-    for (const s of screensForRoute(state.route)) for (const x of onScreen.get(s.id) || []) {
-      if (!inDialog(state, x.tp)) continue;
+    const layout = layoutOf(state);
+    const met = new Set(); // a shared component sits on every screen of this address: look at each control once
+    for (const s of screensFor(state)) for (const x of onScreen.get(s.id) || []) {
+      if (met.has(x.tp) || !inDialog(state, x.tp) || !fits(x.owner, layout) || !fits(x.tp, layout)) continue;
+      met.add(x.tp);
       const f = fit(l, x.tp._loose);
       if (f >= MIN_FIT) scored.push({ x, score: f });
       else if (patternHit(label, x.tp)) { if (broadPattern(x.tp.pattern)) weak.push(x); else scored.push({ x, score: 0.99 }); }
@@ -212,8 +255,10 @@ export function indexModel(model) {
     return new Set(w.map((x) => x.owner.id + '\u0001' + x.tp._loose)).size === 1 ? w : [];
   };
   return {
-    model, screens, byId, owners, onScreen, readers, screensForRoute, touched,
+    model, screens, byId, owners, onScreen, readers, screensForRoute, screensFor, layoutOf, fits, narrowBelow, touched, stepMemo: new Map(),
     on: (route, screenId) => screensForRoute(route).some((s) => s.id === screenId),
+    /** is this recorded state the model screen `screenId`? (route and layout) */
+    onState: (state, screenId) => screensFor(state).some((s) => s.id === screenId),
     sequences: [
       ...(model?.hazards || []).map((h) => ({ ...h, kind: 'hazard' })),
       ...(model?.journeys || []).map((j) => ({ ...j, kind: 'journey' })),
@@ -223,6 +268,13 @@ export function indexModel(model) {
 
 /** model touch points a journey/hazard step {screen, touch, dialog?} refers to (by name, on that screen or a component shown there) */
 export function resolveStep(idx, step) {
+  const memo = idx.stepMemo.get(step);
+  if (memo) return memo;
+  const out = resolveStepNow(idx, step);
+  idx.stepMemo.set(step, out);
+  return out;
+}
+function resolveStepNow(idx, step) {
   const want = loose(step.touch); if (!want) return [];
   const all = best((idx.onScreen.get(step.screen) || []).filter((x) => !step.dialog || looseEq(loose(step.dialog), loose(x.tp.dialog || ''))).map((x) => ({ x, score: fit(x.tp._loose, want) })));
   // a step that names no dialog means the control on the page itself, when there is one
@@ -237,9 +289,9 @@ export function resolveStep(idx, step) {
  */
 export function stepMatches(g, t, step, idx) {
   if (!idx.byId.has(step.screen)) return false;
-  if (!step.touch && !step.pattern) return idx.on(g.states[t.to].route, step.screen);
+  if (!step.touch && !step.pattern) return idx.onState(g.states[t.to], step.screen);
   const from = g.states[t.from];
-  const onIt = idx.on(from.route, step.screen);
+  const onIt = idx.onState(from, step.screen);
   const want = resolveStep(idx, step);
   // a control in a shared component (a modal, the sidebar) is the same control on every screen that shows it
   if (want.length && idx.touched(t.label, from).some((h) => want.some((w) => w.tp === h.tp && (onIt || h.owner.kind === 'component')))) return true;
@@ -268,11 +320,13 @@ export function lintModel(model, only) {
   if (broad.length) out.push(`${broad.length} touch points have a pattern that matches any text (such as ".+"). They only match repeated rows, and only when one such touch point is on the screen. Give a narrower pattern where the text has a shape (a number, a date): ${broad.slice(0, 6).join('; ')}${broad.length > 6 ? '; ...' : ''}`);
   // the same name in several components on one screen (a wide and a narrow menu, an old and a new sidebar): one click ticks all of them
   const twins = new Map();
-  for (const [sid, list] of idx.onScreen) { const seen = new Map(); for (const x of list) { const k = x.tp._loose + '\u0001' + (x.tp.dialog || ''); seen.set(k, (seen.get(k) || new Set()).add(x.owner.id)); } for (const [k, os] of seen) if (os.size > 1) twins.set(k + [...os].sort().join(), `"${k.split('\u0001')[0]}" in ${[...os].sort().join(', ')}`); }
+  for (const [sid, list] of idx.onScreen) { const seen = new Map(); for (const x of list) { const k = x.tp._loose + '\u0001' + (x.tp.dialog || '') + '\u0001' + (x.tp.when || x.owner.when || ''); seen.set(k, (seen.get(k) || new Set()).add(x.owner.id)); } for (const [k, os] of seen) if (os.size > 1) twins.set(k + [...os].sort().join(), `"${k.split('\u0001')[0]}" in ${[...os].sort().join(', ')}`); }
   if (twins.size) out.push(`${twins.size} touch-point names exist in more than one place on the same screen, so one click counts for each of them: ${[...twins.values()].slice(0, 5).join('; ')}${twins.size > 5 ? '; ...' : ''}`);
   const byRoute = new Map();
   for (const s of idx.screens) for (const r of new Set(s._routes)) byRoute.set(r, [...(byRoute.get(r) || []), s.id]);
-  for (const [r, ids] of byRoute) if (ids.length > 1) out.push(`screens ${ids.join(', ')} share the route ${r}: a tester on that URL counts for all of them (if they are layouts of one screen, make them one screen with variants)`);
+  const whens = (ids) => ids.map((id) => layoutWord(idx.byId.get(id).when));
+  for (const [r, ids] of byRoute) if (ids.length > 1 && !(ids.length === 2 && whens(ids).includes('narrow') && whens(ids).includes('wide') && idx.narrowBelow)) out.push(`screens ${ids.join(', ')} share the route ${r}: a tester on that URL counts for all of them (if they are the wide and the narrow layout, give them "when": "wide" / "narrow" and set app.narrowBelow; otherwise make them one screen with variants)`);
+  if (!idx.narrowBelow && idx.owners.some((o) => o.when || o.tps.some((t) => t.when))) out.push('some screens or components have "when": "narrow"/"wide", but app.narrowBelow (the width in px under which the narrow layout shows) is not set, so layouts cannot be told apart');
   const states = new Set((model?.state || []).map((x) => x.id));
   const used = new Set(idx.owners.flatMap((o) => [...o.reads, ...o.tps.flatMap((t) => t.writes || [])]));
   const unknown = [...used].filter((x) => !states.has(x));
@@ -288,7 +342,7 @@ export function lintModel(model, only) {
 export function progressIn(g, steps, seq, idx, typed = []) {
   let n = 0; let ti = 0;
   const isTouch = (st) => !!(st && (st.touch || st.pattern));
-  const arrive = (stateId) => { while (n < seq.steps.length && !isTouch(seq.steps[n]) && idx.on(g.states[stateId].route, seq.steps[n].screen)) n++; };
+  const arrive = (stateId) => { while (n < seq.steps.length && !isTouch(seq.steps[n]) && idx.onState(g.states[stateId], seq.steps[n].screen)) n++; };
   const tryTyped = (upTo) => {
     for (; ti < typed.length && typed[ti].at <= upTo; ti++) {
       if (n < seq.steps.length && isTouch(seq.steps[n]) && stepMatches(g, { from: typed[ti].state, to: typed[ti].state, label: typed[ti].label }, seq.steps[n], idx)) n++;
@@ -438,7 +492,7 @@ export function effectCoverage(walks, idx, plan = effectPlan(idx)) {
         }
       }
       if (!armed.size) continue;
-      const here = new Set(idx.screensForRoute(to.route).map((s) => s.id));
+      const here = new Set(idx.screensFor(to).map((s) => s.id));
       for (const [st, causes] of armed) {
         for (const r of idx.readers.get(st) || []) {
           if (!r.screens.some((sid) => here.has(sid)) || (r.dialog && !inDialog(to, { dialog: r.dialog }))) continue;
@@ -470,7 +524,7 @@ export function compareExpected(graphs, model, opts = {}) {
   const tk = (owner, tp) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog || ''}`;
   for (const g of graphs) {
     for (const st of Object.values(g.states)) {
-      const on = idx.screensForRoute(st.route);
+      const on = idx.screensFor(st);
       for (const s of on) { seenScreens.add(s.id); if (by.some((src) => st.sources[src] > 0)) testedScreens.add(s.id); }
       if (on.length) for (const a of st.actions) for (const { tp, owner } of idx.touched(a.label, st)) acts.add(tk(owner, tp));
     }
@@ -486,7 +540,7 @@ export function compareExpected(graphs, model, opts = {}) {
   const rolesFor = (owner) => (owner.kind === 'screen' && owner.roles.length ? owner.roles : ['']);
   const describe = (owner) => owner.tps.map((tp) => {
     const k = tk(owner, tp); const roles = rolesFor(owner); const d = done.get(k);
-    return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
+    return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, when: tp.when || owner.when || null, does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
   });
   const screens = idx.owners.filter((o) => o.kind === 'screen').map((o) => ({ id: o.id, name: o.name, route: idx.byId.get(o.id)._route, seen: seenScreens.has(o.id), tested: testedScreens.has(o.id), touchpoints: describe(o) }));
   const components = idx.owners.filter((o) => o.kind === 'component').map((o) => ({ id: o.id, name: o.name, dialog: o.dialog, usedOn: o.screens.length, touchpoints: describe(o) }));
@@ -513,8 +567,8 @@ export function compareExpected(graphs, model, opts = {}) {
   // Probes and combinations are ticked by the tester too (`check` events in the trace).
   const ticked = new Set(graphs.flatMap((g) => (g.checks || []).filter((c) => by.includes(c.source)).map((c) => c.id)));
   const manual = manualPlan(idx);
-  const probes = manual.probes.map((p) => ({ id: p.id, on: p.owner.name, touch: p.tp.name, dialog: p.tp.dialog || null, try: p.try, expect: p.expect, why: p.why, seen: ticked.has(p.id) }));
-  const combos = manual.combos.map((c) => ({ id: c.id, on: c.owner.name, dialog: c.dialog, values: c.values, seen: ticked.has(c.id) }));
+  const probes = manual.probes.map((p) => ({ id: p.id, owner: p.owner.id, on: p.owner.name, touch: p.tp.name, dialog: p.tp.dialog || null, try: p.try, expect: p.expect, why: p.why, seen: ticked.has(p.id) }));
+  const combos = manual.combos.map((c) => ({ id: c.id, owner: c.owner.id, on: c.owner.name, dialog: c.dialog, values: c.values, seen: ticked.has(c.id) }));
 
   const plan = effectPlan(idx);
   const cov = effectCoverage(walks, idx, plan);

@@ -47,7 +47,7 @@ export function buildGraph(traces, config = {}) {
     let s = g.states[st.id];
     if (!s) {
       s = g.states[st.id] = {
-        id: st.id, route: st.route, label: st.label, dialog: st.dialog, url: snap.url, keys: st.keys,
+        id: st.id, route: st.route, label: st.label, dialog: st.dialog, vw: st.vw, url: snap.url, keys: st.keys,
         actions: [], contexts: {}, visits: 0, sources: {},
       };
     }

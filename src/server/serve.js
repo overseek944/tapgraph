@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { prepare, advise } from '../core/live.js';
 import { buildGraph } from '../core/graph.js';
 import { compareExpected, indexModel } from '../core/expected.js';
+import { nextUp } from '../core/guide.js';
 
 /** @param {{port?:number, map?:any, model?:any, tracesDir?:string, log?:(s:string)=>void}} opts */
 export function startServer(opts = {}) {
@@ -56,6 +57,16 @@ export function startServer(opts = {}) {
     return { summary: c.summary, openSequences: c.sequences.filter((q) => q.status !== 'done'), screensNeverReached: c.screens.filter((s) => !s.seen).map((s) => ({ name: s.name, route: s.route })), notInModel: c.unexpected };
   };
 
+  /** where the tester could go next: nearest untested ground and unfinished sequences, with routes */
+  const next = (limit) => {
+    if (!model) return { note: 'No code model loaded. Start the server with --model expected-model.json.' };
+    if (!current) return { note: 'No tester session yet.' };
+    const a = /** @type {any} */ (advise(ctx, current));
+    if (!a.ready) return { note: 'The session has no page yet.' };
+    const graphs = [...(map ? [map] : []), buildGraph([current], ctx.cfg)];
+    return { at: { screen: a.screen.label, route: a.screen.route }, ...nextUp(ctx, compareExpected(graphs, model), a.screen, { limit }) };
+  };
+
   const server = createServer((req, res) => {
     const origin = req.headers.origin;
     if (origin && !origin.startsWith('chrome-extension://')) { res.writeHead(403); return res.end('extensions only'); }
@@ -71,6 +82,7 @@ export function startServer(opts = {}) {
     if (url.pathname === '/live') return json(200, live());
     if (url.pathname === '/history') return json(200, history(Number(url.searchParams.get('n') || 20)));
     if (url.pathname === '/gaps') return json(200, gaps());
+    if (url.pathname === '/next') return json(200, next(Number(url.searchParams.get('n') || 5)));
     if (url.pathname === '/wait') {
       const since = Number(url.searchParams.get('since') || 0);
       const timeout = Math.min(Number(url.searchParams.get('timeout') || 25), 50) * 1000;
