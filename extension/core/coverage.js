@@ -61,6 +61,18 @@ export function analyze(g, opts = {}) {
     const he = Object.keys(t.httpErrors);
     if (he.length) findings.push({ kind: 'http-error', severity: 'high', transitions: [t.id], title: `Request failed after “${t.label}” on ${g.states[t.from].label}`, detail: he.join(' · '), repro: shortest([t], 'errorRepro') });
   }
+  // An address that shows the site menu and nothing else: the page never finished loading, or there is nothing on it.
+  // Only meaningful once a site menu has been learned, and only when other addresses do have content.
+  const withMain = (st) => (st.actions || []).some((a) => a.region !== 'chrome');
+  const all = Object.values(g.states);
+  if ((g.config?.chromeSigs || []).length >= 3 && all.filter(withMain).length >= 3) {
+    for (const st of all) {
+      if (st.dialog || withMain(st) || !(st.actions || []).length) continue;
+      findings.push({ kind: 'blank-screen', severity: 'medium', transitions: [], state: st.id,
+        title: `Nothing but the site menu at ${st.route || st.label}`,
+        detail: `Every control on this address belongs to the site menu. Either the page did not finish loading (a spinner that never ends, an error nobody shows) or the address has no content. Open ${st.url || st.route || 'it'} and look.` });
+    }
+  }
   const merged = new Map(); // one finding per screen+action, whatever the context
   for (const v of g.variations || []) {
     const k = v.state + '|' + v.key;

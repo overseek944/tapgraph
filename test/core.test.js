@@ -794,3 +794,19 @@ test('data does not multiply screens: figures, banners that come and go, a menu 
   // a figure inside a name with words still distinguishes empty from not: "Cart (0)" vs "Cart (3)"
   assert.notEqual(stateOf(page('/budget', [el('link', 'Cart (0)')]), cfg).id, stateOf(page('/budget', [el('link', 'Cart (3)')]), cfg).id);
 });
+
+test('an address that shows only the site menu is reported: the page did not load, or has nothing on it', async () => {
+  const { buildGraph } = await import('../src/core/graph.js');
+  const { analyze } = await import('../src/core/coverage.js');
+  const menu = ['Home', 'Orders', 'Reports', 'Help'].map((name) => ({ role: 'link', name, region: 'nav', struct: 'nav>a' }));
+  const snap = (path, extra) => ({ t: 'snapshot', snap: { url: 'http://x' + path, title: path, elements: [...menu, ...extra].map((e, i) => ({ i, ...e })) } });
+  const btn = (name) => ({ role: 'button', name, region: 'main', struct: 'main>button' });
+  const events = [];
+  for (const [path, extra] of [['/home', [btn('New order')]], ['/orders', [btn('Export')]], ['/help', [btn('Contact')]], ['/settings', [btn('Save')]], ['/reports/stuck', []]]) {
+    events.push({ t: 'reset' }, snap(path, extra));
+  }
+  const g = buildGraph([{ source: 'crawler', baseUrl: 'http://x', events }]);
+  const blank = analyze(g).findings.filter((f) => f.kind === 'blank-screen');
+  assert.equal(blank.length, 1);
+  assert.match(blank[0].title, /Nothing but the site menu at \/reports\/stuck/);
+});

@@ -13,13 +13,13 @@ What has still never happened, in order of how much it matters:
 Without the owner, the most valuable next tasks:
 
 1. Run `tapgraph minimise` against a real product (it has only seen the demo shop). Expect trouble where a replay needs data the first run created; `--reset-url` and `--setup` are passed through for that.
-2. Re-crawl Actual with the current crawler (it now waits for lazy pages) and re-read two or three units with the current playbook, to see what `source`, `when`, `needs` and `notRead` look like when agents write them from the start.
+2. Read the whole of Actual again with the corrected playbook (three units were re-read as a sample; see the build log) and compare hazards with the first read.
 3. Finish `tasks/05-verify-hazards.md` for the medium-risk sample (6 need only a long scripted setup).
 
 **Before the repository is made public**: read "Open questions for the owner" in `docs/ROADMAP.md`. One item there is not optional.
 
 ```bash
-npm install && npm test        # 41 tests; must be green before you change anything
+npm install && npm test        # 42 tests; must be green before you change anything
 ```
 
 Read `AGENTS.md` for the rules.
