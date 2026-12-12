@@ -40,6 +40,7 @@ It is a **prior**, not evidence. Nothing in it counts as seen or tested until a 
           "goesTo": null,            // screen id when it navigates
           "condition": "cart has items and no coupon",
           "options": null,           // values of a select / checkbox / radio group: ["Standard", "Express"]; drives combinations
+          "form": null,              // ties optioned controls on a page into one form ("Order"); a dialog or component is one already
           "repeat": null,            // set (with the code reason) when nothing blocks a second press while the first runs
           "probes": [                // things worth trying on this one control, from the code behind it
             { "try": "Apply a code that does not exist", "expect": "a message; nothing at all is a gap",
@@ -92,7 +93,7 @@ From the model, TapGraph derives the full list of scenarios a tester can complet
 | Cause → effect check | each action that `writes` state X, followed once by a look at another place that `reads` X; and each such place, looked at once after a change | **mechanically**, from `writes`/`reads` |
 | Screen variant | entry in a screen's `variants` | the model; ticked by the tester in the side panel |
 | Thing to try | entry in a touch point's `probes`, plus "press it twice quickly" where `repeat` is set | the setup agent, from the code behind that control; ticked by the tester |
-| Combination | row of an all-pairs set over the `options` of the controls in one form (one screen, component or dialog) | **mechanically**, from `options`; ticked by the tester |
+| Combination | row of an all-pairs set over the `options` of the controls in one form (a dialog, a shared component, or controls tied with `form`); a loose control on a page gets each value once | **mechanically**, from `options`; ticked by the tester |
 | Journey | entry in `journeys` | the setup agent |
 | Risky sequence | entry in `hazards` | the setup agent |
 

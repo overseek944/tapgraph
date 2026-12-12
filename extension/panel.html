@@ -54,6 +54,7 @@ button.link{border:0;background:none;color:var(--accent);padding:0;font-size:12p
   table.combo tr.seen td{opacity:.55}
   ol.route{margin:6px 0 4px 18px;padding:0}
   ol.route li{margin:2px 0}
+  textarea{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit;resize:vertical}
 </style>
 </head>
 <body>
@@ -79,6 +80,14 @@ button.link{border:0;background:none;color:var(--accent);padding:0;font-size:12p
     <input type="file" id="file-map" accept=".json" hidden><input type="file" id="file-model" accept=".json" hidden><input type="file" id="file-path" accept=".json" hidden>
   </details>
 </header>
+<details class="setup" id="bugbox">
+    <summary>Report a bug</summary>
+    <label for="bug-title">What is wrong, in one line</label><input type="text" id="bug-title" placeholder="e.g. Total is wrong after removing the coupon">
+    <label for="bug-actual">What happened (optional)</label><textarea id="bug-actual" rows="2"></textarea>
+    <label for="bug-expected">What you expected (optional)</label><textarea id="bug-expected" rows="2"></textarea>
+    <div class="row" style="margin-top:6px"><button id="bug-download" class="primary" type="button">Save report</button><button id="bug-copy" type="button">Copy as text</button></div>
+    <p class="muted" id="bug-status">Your steps, the requests and any errors are filled in for you. Save report also takes a picture of the page and saves the session, so the report can be replayed.</p>
+  </details>
 <main id="main"><div class="empty">Open the app you are testing in this tab and press Start.</div></main>
 <script type="module" src="panel.js"></script>
 </body>

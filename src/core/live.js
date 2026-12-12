@@ -17,17 +17,22 @@ import { analyze } from './coverage.js';
 import { indexModel, progressIn, stepMatches, affectedBy, effectPlan, effectCoverage, manualPlan, inDialog } from './expected.js';
 
 /** Precompute what does not change during a session. */
-export function prepare(map, model) {
+/** @param {any} map @param {any} model @param {{changed?: any}} [opts] changed: output of `tapgraph changed` */
+export function prepare(map, model, opts = {}) {
   const a = map ? analyze(map) : null;
   const idx = indexModel(model || { version: 1, screens: [] });
   return {
     plan: effectPlan(idx),
     manual: manualPlan(idx),
+    changed: opts.changed && Array.isArray(opts.changed.owners) ? opts.changed : null,
+    changedOwners: new Set(opts.changed?.owners || []),
     map: map || null,
     cfg: { ...DEFAULT_CONFIG, ...(map?.config || {}) },
     tested: new Set(a?.testedTransitions || []),
     uncoveredPairs: new Set(a?.uncoveredPairs || []),
     risky: new Set((a?.findings || []).flatMap((f) => f.transitions)),
+    // bugs testers reported, by the action they came after: the next tester on that control is told
+    bugAfter: new Map((map?.bugs || []).filter((b) => b.after).map((b) => [b.after, b.title])),
     idx,
     hasModel: !!(model && (model.screens || []).length),
     model: model || null,
@@ -44,8 +49,9 @@ function combosHere(ctx, modelScreens, st, ticked) {
   for (const c of ctx.manual.combos) {
     if (!c.owner.screens.some((id) => ids.has(id))) continue;
     if (c.dialog ? !inDialog(st, { dialog: c.dialog }) : !!st.dialog) continue;
-    const k = c.owner.id + '\u0001' + (c.dialog || '');
-    const g = groups.get(k) || groups.set(k, { form: c.dialog || c.owner.name, factors: c.values.map((v) => v.name), rows: [] }).get(k);
+    const names = c.values.map((v) => v.name);
+    const k = c.owner.id + '\u0001' + (c.dialog || '') + '\u0001' + names.join('\u0001');
+    const g = groups.get(k) || groups.set(k, { form: c.form || c.dialog || c.owner.name, factors: names, rows: [] }).get(k);
     g.rows.push({ id: c.id, values: c.values.map((v) => v.value), seen: ticked.has(c.id) });
   }
   return [...groups.values()];
@@ -87,7 +93,9 @@ export function advise(ctx, trace) {
     const code = hit?.tp;
     return {
       key: a.key, label: a.label, role: a.role, region: a.region, status, seq,
-      warn: known.some((t) => ctx.risky.has(t.id)) ? 'has misbehaved before' : undefined,
+      warn: known.some((t) => ctx.bugAfter.has(t.id)) ? 'bug reported here: ' + ctx.bugAfter.get(known.find((t) => ctx.bugAfter.has(t.id)).id) : known.some((t) => ctx.risky.has(t.id)) ? 'has misbehaved before' : undefined,
+      // its code changed in this build and this session has not pressed it yet
+      changed: !!hit && ctx.changedOwners.has(hit.owner.id) && status !== 'done',
       does: code?.does, writes: code?.writes,
       // what else this may change: other screens that show the state it writes
       affects: hit ? affectedBy(idx, hit.owner.id, code) : [],
@@ -107,6 +115,7 @@ export function advise(ctx, trace) {
     const here = !!next && modelScreens.some((s) => s.id === next.screen);
     return {
       id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, needs: seq.needs,
+      changed: !!ctx.changed && (ctx.changed.hazards || []).includes(seq.id),
       total: seq.steps.length, done, status: done >= seq.steps.length ? 'done' : done ? 'in-progress' : 'open',
       next: next ? { screen: nextScreen?.name || next.screen, touch: next.touch || null, here } : null,
     };
@@ -156,6 +165,7 @@ export function advise(ctx, trace) {
     counts: {
       here: touchpoints.length,
       untestedHere: touchpoints.filter((t) => t.status === 'new' || t.status === 'crawled').length,
+      changedHere: touchpoints.filter((t) => t.changed).length,
       seqHere: touchpoints.filter((t) => t.seq).length,
     },
     sequences,
@@ -198,6 +208,7 @@ export function timeline(ctx, trace) {
       if (e.status === 0 || e.status >= 400) pend.failed.push(`${sig} → ${e.status || 'failed'}`);
     } else if (e.t === 'error' && pend) pend.errors.push(e.message);
     else if (e.t === 'mark') steps.push({ note: true, label: e.label, ts: e.ts });
+    else if (e.t === 'bug') steps.push({ note: true, label: 'Bug reported: ' + e.title, ts: e.ts });
     else if (e.t === 'reset') { steps.push({ note: true, label: 'Started over from the first page', ts: e.ts }); pend = null; lastSnap = null; }
   }
   for (const s of steps) if (!s.note && !s.to) s.to = s.from;
@@ -210,6 +221,56 @@ export const stepText = (s) => (s.note ? `Note: ${s.label}` : s.type === 'click'
 export function stepsText(tl, upTo = tl.steps.length - 1) {
   const lines = tl.steps.slice(0, upTo + 1).map((s) => (s.note ? `   (${s.label})` : `${s.n}. ${stepText(s)}${s.to ? ` → ${s.to.label}` : ''}${s.failed.length ? `  [failed: ${s.failed.join(', ')}]` : ''}${s.errors.length ? `  [error: ${s.errors[0]}]` : ''}`));
   return `Start at ${tl.startUrl}\n${lines.join('\n')}`;
+}
+
+/**
+ * A bug report a tester can paste into a tracker, built from what was recorded: the steps (no retyping),
+ * the requests and errors around the moment, and what the code model says about the place.
+ * Pure: the panel supplies the words the tester typed and, separately, a screenshot file.
+ * @param {ReturnType<typeof prepare>} ctx @param {any} trace
+ * @param {{title: string, actual?: string, expected?: string, screenshot?: string, traceFile?: string}} words
+ */
+export function bugReport(ctx, trace, words) {
+  const tl = timeline(ctx, trace);
+  const a = /** @type {any} */ (advise(ctx, trace));
+  const steps = tl.steps.filter((s) => !s.note);
+  const last = steps[steps.length - 1] || null;
+  const meta = trace.meta || {};
+  const L = [`# ${words.title || 'Bug'}`, ''];
+  L.push('## Where', '', `- Screen: **${a.ready ? a.screen.label : '?'}**${a.ready && a.screen.inModel.length ? ` (in the code: ${a.screen.inModel.join(', ')})` : ''}`, `- Address: ${a.ready ? a.screen.url : tl.startUrl}`);
+  if (a.ready && a.screen.vw) L.push(`- Window width: ${a.screen.vw} px${a.screen.layout ? ` (${a.screen.layout} layout)` : ''}`);
+  const who = [meta.tester && `tester ${meta.tester}`, meta.role && `signed in as ${meta.role}`, meta.build && `build ${meta.build}`].filter(Boolean);
+  if (who.length) L.push(`- ${who.join(', ')}`);
+  if (meta.userAgent) L.push(`- Browser: ${meta.userAgent}`);
+  L.push(`- When: ${new Date(trace.events?.length ? trace.events[trace.events.length - 1].ts || Date.now() : Date.now()).toISOString()}`, '');
+  L.push('## Steps to reproduce', '', '```', stepsText(tl), '```', '');
+  if (words.actual) L.push('## What happened', '', words.actual, '');
+  if (words.expected) L.push('## What was expected', '', words.expected, '');
+  if (last) {
+    L.push('## Around the last step', '', `- Last action: ${stepText(last)}${last.to ? ` → ${last.to.label}` : ''}`);
+    if (last.requests.length) L.push(`- Requests it sent: ${last.requests.join(', ')}`);
+    if (last.failed.length) L.push(`- **Failed requests: ${last.failed.join(', ')}**`);
+    if (last.errors.length) L.push(`- **JavaScript errors: ${last.errors.join(' | ')}**`);
+    L.push('');
+  }
+  // what the code model knows about the control that was just used, and any sequence this may be part of
+  if (ctx.hasModel && a.ready) {
+    const sg = buildGraph([trace], ctx.cfg);
+    const walk = sg.walks.flatMap((w) => w.steps);
+    const t = walk.length ? sg.transitions[walk[walk.length - 1]] : null;
+    const hit = t ? ctx.idx.touched(t.label, sg.states[t.from])[0] : null;
+    const seqs = a.sequences.filter((q) => (q.kind === 'hazard' || q.kind === 'journey') && (q.status === 'done' || q.status === 'in-progress'));
+    if (hit || seqs.length) {
+      L.push('## What the code says', '');
+      if (hit) L.push(`- “${hit.tp.name}” (${hit.owner.name}): ${hit.tp.does || 'no description'}${hit.tp.writes?.length ? `. Changes: ${hit.tp.writes.join(', ')}` : ''}`);
+      for (const q of seqs.slice(0, 4)) L.push(`- ${q.kind === 'hazard' ? 'Risky sequence' : 'Journey'} ${q.status === 'done' ? 'just completed' : `in progress (${q.done}/${q.total})`}: **${q.name}**${q.why ? `. ${q.why}` : ''}`);
+      L.push('');
+    }
+  }
+  const files = [words.screenshot && `- Screenshot: \`${words.screenshot}\``, words.traceFile && `- Recorded session (open it in the TapGraph side panel and press Return here to replay the steps): \`${words.traceFile}\``].filter(Boolean);
+  if (files.length) L.push('## Attached', '', ...files, '');
+  L.push('_Steps, requests and errors were recorded by TapGraph. Text typed into fields is never recorded; add it by hand where it matters._');
+  return L.join('\n');
 }
 
 export { stepMatches };

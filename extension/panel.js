@@ -1,6 +1,6 @@
 // Side panel: the tester's co-pilot. Re-computes advice every time the recorded session changes.
 // The engine is src/core (copied to extension/core by `npm run sync:extension`).
-import { prepare, advise, timeline, stepText, stepsText } from './core/live.js';
+import { prepare, advise, timeline, stepText, stepsText, bugReport } from './core/live.js';
 import { compareExpected } from './core/expected.js';
 import { nextUp } from './core/guide.js';
 import { buildGraph } from './core/graph.js';
@@ -25,22 +25,27 @@ let openVariants = false; // the long list of screen situations stays open acros
 const chips = (list) => list.map((v) => `<button type="button" class="chip${v.seen ? ' on' : ''}" data-variant="${esc(v.variant)}" data-screen="${esc(v.screen)}"${v.seen ? ' disabled' : ''}>${v.seen ? '✓ ' : ''}${esc(v.variant)}</button>`).join('');
 
 async function loadStore() {
-  store = { ...store, ...(await chrome.storage.local.get(['map', 'model', 'settings', 'session', 'prefs'])) };
+  store = { ...store, ...(await chrome.storage.local.get(['map', 'model', 'changed', 'settings', 'session', 'prefs'])) };
   store.settings = store.settings || {};
-  ctx = prepare(store.map || null, store.model || null);
+  ctx = prepare(store.map || null, store.model || null, { changed: store.changed || null });
   $('server').value = store.settings.server || '';
   if (store.prefs) { $('tester').value = store.prefs.tester || ''; $('build').value = store.prefs.build || ''; $('role').value = store.prefs.role || ''; }
   $('roles').innerHTML = [...new Set((store.model?.screens || []).flatMap((s) => s.roles || []))].map((r) => `<option value="${esc(r)}">`).join('');
+  const chg = store.changed ? `; ${store.changed.owners.length} screens and components changed in this build` : '';
   const m = store.map ? `${Object.keys(store.map.states).length} screens in the team map` : 'no team map loaded';
   const c = store.model ? `${store.model.screens.length} screens, ${(store.model.hazards || []).length} risky sequences in the code model` : 'no code model loaded';
-  $('loaded').textContent = `${m} · ${c}`;
+  $('loaded').textContent = `${m} · ${c}${chg}`;
 }
 
 /** one thing worth trying on a control, from the code behind it; the tester ticks it */
 const probeLine = (p) => `<span class="does probe${p.seen ? ' seen' : ''}"><button type="button" class="chip${p.seen ? ' on' : ''}" data-check="${esc(p.id)}"${p.seen ? ' disabled' : ''}>${p.seen ? '✓ tried' : 'Tried it'}</button> <strong>Try:</strong> ${esc(p.try)}${p.expect ? `. <em>Expect:</em> ${esc(p.expect)}` : ''}${p.why ? ` <span class="muted">(${esc(p.why)})</span>` : ''}</span>`;
 
-function comboSection(groups) {
-  return groups.map((g) => {
+function comboSection(all) {
+  // a control on its own (a setting on a page): each of its values once, shown as chips
+  const solo = all.filter((g) => g.factors.length === 1);
+  const groups = all.filter((g) => g.factors.length > 1);
+  const soloHtml = solo.length ? `<section><h2>Values to try here · ${solo.reduce((a, g) => a + g.rows.filter((r) => !r.seen).length, 0)} left</h2><p class="muted">Each value of each control once. Set it, look at what it changes, then tick it.</p>${solo.map((g) => `<p><strong>${esc(g.factors[0])}</strong> ${g.rows.map((r) => `<button type="button" class="chip${r.seen ? ' on' : ''}" data-check="${esc(r.id)}"${r.seen ? ' disabled' : ''}>${r.seen ? '✓ ' : ''}${esc(r.values[0])}</button>`).join('')}</p>`).join('')}</section>` : '';
+  return soloHtml + groups.map((g) => {
     const left = g.rows.filter((r) => !r.seen).length;
     return `<section><h2>Combinations to try · ${esc(g.form)} · ${left} of ${g.rows.length} left</h2><p class="muted">${g.factors.length > 1 ? 'Every value of each control together with every value of each other control, in the fewest rows.' : 'Each value once.'} Set the form like one row, submit or apply it, then tick the row.</p><table class="combo"><thead><tr>${g.factors.map((f) => `<th>${esc(f)}</th>`).join('')}<th></th></tr></thead><tbody>${g.rows.map((r) => `<tr class="${r.seen ? 'seen' : ''}">${r.values.map((v) => `<td>${esc(v)}</td>`).join('')}<td><button type="button" class="chip${r.seen ? ' on' : ''}" data-check="${esc(r.id)}"${r.seen ? ' disabled' : ''}>${r.seen ? '✓' : 'Tried'}</button></td></tr>`).join('')}</tbody></table></section>`;
   }).join('');
@@ -50,7 +55,7 @@ function comboSection(groups) {
 const routeText = (r) => (r.distance === 0 ? 'you are there'
   : r.distance === null ? `nobody has been there yet${r.address ? `; its address is ${esc(r.address)}` : ''}`
     : `<ol class="route">${r.steps.map((l) => `<li>press <strong>${esc(l.press)}</strong> <span class="muted">→ ${esc(l.to)}</span></li>`).join('')}</ol>${r.fromCode ? '<span class="muted">This route comes from the code; nobody has taken it yet.</span>' : ''}`);
-const openText = (o) => [o.touchpoints && `${o.touchpoints} touch point${o.touchpoints > 1 ? 's' : ''}`, o.probes && `${o.probes} thing${o.probes > 1 ? 's' : ''} to try`, o.combos && `${o.combos} combination${o.combos > 1 ? 's' : ''}`, o.variants && `${o.variants} situation${o.variants > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+const openText = (o) => [o.changed && `${o.changed} changed in this build`, o.touchpoints && `${o.touchpoints} touch point${o.touchpoints > 1 ? 's' : ''}`, o.probes && `${o.probes} thing${o.probes > 1 ? 's' : ''} to try`, o.combos && `${o.combos} combination${o.combos > 1 ? 's' : ''}`, o.variants && `${o.variants} situation${o.variants > 1 ? 's' : ''}`].filter(Boolean).join(', ');
 
 /** "Where next": the nearest untested ground and the sequences nobody has finished, with the way there */
 function nextSection(n) {
@@ -66,7 +71,7 @@ function nextSection(n) {
 }
 
 function touchList(items) {
-  return `<ul>${items.map((t) => `<li>${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}${(t.probes || []).map(probeLine).join('')}</li>`).join('')}</ul>`;
+  return `<ul>${items.map((t) => `<li>${t.changed ? '<span class="pill hz">CHANGED IN THIS BUILD</span>' : ''}${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}${(t.probes || []).map(probeLine).join('')}</li>`).join('')}</ul>`;
 }
 
 function render(a, session) {
@@ -99,7 +104,7 @@ function render(a, session) {
   const NEXT_SLOT = H.push('') - 1;   // "Where next" goes here once the whole-app comparison below is done
 
   // page-body touch points first; the site menu is on every screen and can wait
-  const todo = a.touchpoints.filter((t) => t.status === 'new' || t.status === 'crawled' || t.seq || (t.probes || []).some((p) => !p.seen)).sort((x, y) => (x.region === 'main' ? 0 : 1) - (y.region === 'main' ? 0 : 1));
+  const todo = a.touchpoints.filter((t) => t.changed || t.status === 'new' || t.status === 'crawled' || t.seq || (t.probes || []).some((p) => !p.seen)).sort((x, y) => (y.changed ? 1 : 0) - (x.changed ? 1 : 0) || (x.region === 'main' ? 0 : 1) - (y.region === 'main' ? 0 : 1));
   const rest = a.touchpoints.filter((t) => !todo.includes(t));
   H.push(`<section><div class="row"><h2 class="grow">On this screen · ${todo.length} to try</h2><button id="marks" type="button">${showMarks ? 'Hide' : 'Show'} on page</button></div>${todo.length ? touchList(todo) : '<p class="muted">Every touch point here has been tested, including right after your last action.</p>'}${rest.length ? `<details><summary class="muted">${rest.length} already covered</summary>${touchList(rest)}</details>` : ''}</section>`);
 
@@ -121,7 +126,7 @@ function render(a, session) {
 
   if (store.model) {
     const g = [buildGraphSafe()].filter(Boolean);
-    const cmp = compareExpected([...(store.map ? [store.map] : []), ...g], store.model);
+    const cmp = compareExpected([...(store.map ? [store.map] : []), ...g], store.model, { idx: ctx.idx, changed: store.changed || undefined });
     if (ctx) {
       const n = /** @type {any} */ (nextUp(ctx, cmp, a.screen, { limit: 4 }));
       n.all = guide ? nextUp(ctx, cmp, a.screen, { limit: 1e6 }) : n;
@@ -131,7 +136,7 @@ function render(a, session) {
     }
     const open = cmp.sequences.filter((q) => q.status !== 'done');
     const never = cmp.screens.filter((s) => !s.seen);
-    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.probes.total ? `${cmp.summary.probes.done}/${cmp.summary.probes.total} things to try · ` : ''}${cmp.summary.combos.total ? `${cmp.summary.combos.done}/${cmp.summary.combos.total} combinations · ` : ''}${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
+    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div>${cmp.summary.changed ? `<p><span class="pill hz">THIS BUILD</span> ${cmp.summary.changed.done}/${cmp.summary.changed.total} changed controls and sequences tested again${cmp.summary.changedSince ? ` (since ${esc(cmp.summary.changedSince)})` : ''}</p>` : ''}<p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.probes.total ? `${cmp.summary.probes.done}/${cmp.summary.probes.total} things to try · ` : ''}${cmp.summary.combos.total ? `${cmp.summary.combos.done}/${cmp.summary.combos.total} combinations · ` : ''}${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
   }
   $('main').innerHTML = H.join('');
   mark();
@@ -186,6 +191,37 @@ $('export').addEventListener('click', async () => {
   a.download = `${trace.id}.trace.json`;
   a.click();
 });
+// ---- Report a bug: the tester writes one line, everything recorded is filled in ----
+const saveFile = (name, blob) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+async function composeBug(withFiles) {
+  const title = $('bug-title').value.trim();
+  if (!title) { $('bug-status').textContent = 'Give it one line first: what is wrong?'; $('bug-title').focus(); return null; }
+  if (!(await send({ type: 'export' }))) { $('bug-status').textContent = 'Nothing is recorded yet. Press Start first.'; return null; }
+  const base = 'bug-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const shot = withFiles ? await send({ type: 'screenshot' }) : null;
+  if (withFiles) await send({ type: 'bug', title });               // the bug becomes part of the session, and later of the team map
+  const trace = await send({ type: 'export' });
+  trace.meta = { ...(trace.meta || {}), userAgent: navigator.userAgent };
+  const md = bugReport(ctx, trace, { title, actual: $('bug-actual').value.trim(), expected: $('bug-expected').value.trim(), screenshot: shot && shot.dataUrl ? base + '.png' : undefined, traceFile: withFiles ? base + '.trace.json' : undefined });
+  return { base, md, shot, trace };
+}
+$('bug-download').addEventListener('click', async () => {
+  const b = await composeBug(true);
+  if (!b) return;
+  saveFile(b.base + '.md', new Blob([b.md], { type: 'text/markdown' }));
+  if (b.shot && b.shot.dataUrl) saveFile(b.base + '.png', await (await fetch(b.shot.dataUrl)).blob());
+  saveFile(b.base + '.trace.json', new Blob([JSON.stringify(b.trace)], { type: 'application/json' }));
+  $('bug-status').textContent = `Saved ${b.base}.md${b.shot && b.shot.dataUrl ? ', .png' : ''} and .trace.json to your downloads. Attach them to the ticket.`;
+  window.__lastBug = b.md;                                           // for tests
+  refreshSoon();
+});
+$('bug-copy').addEventListener('click', async () => {
+  const b = await composeBug(false);
+  if (!b) return;
+  navigator.clipboard.writeText(b.md).then(() => { $('bug-status').textContent = 'Copied. Paste it into the ticket.'; }, () => { $('bug-status').textContent = 'Copy failed.'; });
+  window.__lastBug = b.md;
+});
+
 const pick = (inputId, key) => {
   $(inputId).addEventListener('change', async (e) => {
     const file = e.target.files[0];
@@ -206,8 +242,9 @@ $('connect').addEventListener('click', async () => {
   const server = $('server').value.trim() || 'http://127.0.0.1:7717';
   try {
     const base = server.replace(/\/$/, '');
-    const [map, model] = await Promise.all([fetch(base + '/map').then((r) => (r.ok ? r.json() : null)), fetch(base + '/model').then((r) => (r.ok ? r.json() : null))]);
+    const [map, model, changed] = await Promise.all(['/map', '/model', '/changed'].map((p) => fetch(base + p).then((r) => (r.ok ? r.json() : null))));
     await chrome.storage.local.set({ settings: { server }, ...(map ? { map } : {}), ...(model ? { model } : {}) });
+    if (changed) await chrome.storage.local.set({ changed }); else await chrome.storage.local.remove('changed');
     await loadStore();
     $('loaded').textContent = 'Connected. ' + $('loaded').textContent;
     refreshSoon();

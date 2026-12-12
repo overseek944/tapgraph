@@ -53,6 +53,26 @@ Failures were injected only at the network edge of the test browser (one request
 
 Of the 10 that reproduced: 8 defects, 2 real behaviours that may be intended.
 
+## Second pass: things to try on single controls
+
+After the hazard check, twelve of the 95 units were read a second time by agents ([second-pass-brief.md](actual-budget/second-pass-brief.md)) to add the new kinds of scenario: `probes` (things worth trying on one control, from its validation and parsing code), `repeat` (nothing blocks a second press) and `options` (values of selects and switches, for combinations). Each agent took one to three minutes and 90k to 150k tokens.
+
+Result for those twelve units: 573 things to try (93 of them "press it twice quickly") and 151 value combinations. Seven of the probes were tried in the running app ([p-probes.mjs](actual-budget/verify/p-probes.mjs), [p-probes2.mjs](actual-budget/verify/p-probes2.mjs)):
+
+| Probe (as the panel shows it) | Outcome |
+| --- | --- |
+| Add account: enter `1e3` as the balance. "Rejected, or 1000; a bug is a balance of 13" | **As predicted: the account is created with 13.00.** |
+| Add account: enter `12abc` as the balance | **As predicted: accepted, 12.00.** |
+| Budget cell: type `12abc`, Enter | **As predicted: 12.00 is budgeted.** |
+| Add a category whose name is only spaces | **As predicted: a category with an empty name appears.** ![](actual-budget/probe-blank-names.png) |
+| Add a group whose name is only spaces | **As predicted: a blank group row is created.** |
+| Add `Food ` (trailing space) next to `Food`. "Bug: two categories named Food" | **Not as predicted:** it is rejected. But the message reads "already exists in group 'fc3825fd-…'": a raw id where the group's name should be. |
+| Create group `bills2` next to `Bills2`. "Bug: duplicate accepted on create" | **Not as predicted:** it is refused. But as "Something internally went wrong… report this on GitHub", not as a validation message. |
+
+Five of seven did exactly what the probe said. The other two were wrong about the outcome and still landed on a flaw, because they sent the tester to a place where the code is thin.
+
+Weak spot seen in the reports: `repeat` was over-assigned in one unit (26 menu items flagged because "this component adds no guard", without opening the handler). A menu that closes on the first press cannot be pressed twice; the playbook now says so, and says to follow the handler when it lives in another file.
+
 ## What this changes
 
 - **Stage 3 of the setup is worth its cost on this product.** About 2.2 million tokens produced 174 hazards; the ones tried were specific enough to script, and correct.

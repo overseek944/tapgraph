@@ -154,7 +154,17 @@ export function mergeModels(parts, opts = {}) {
         if (key === 'screens' || key === 'components') {
           // several units describe the same screen: unite what they found
           const tps = [...(old.touchpoints || [])];
-          for (const t of item.touchpoints || []) if (!tps.some((x) => loose(x.name) === loose(t.name) && (x.dialog || '') === (t.dialog || '') && (x.when || '') === (t.when || ''))) tps.push(t);
+          for (const t of item.touchpoints || []) {
+            const at = tps.findIndex((x) => loose(x.name) === loose(t.name) && (x.dialog || '') === (t.dialog || '') && (x.when || '') === (t.when || ''));
+            if (at < 0) { tps.push(t); continue; }
+            // The same control described twice (a second pass adds probes or options to a first reading):
+            // the first description stands, the later one fills in what was missing and adds to the lists.
+            const a = tps[at];
+            const list = (f, key) => { const seen = new Set(); return [...(a[f] || []), ...(t[f] || [])].filter((v) => { const k = key(v); if (seen.has(k)) return false; seen.add(k); return true; }); };
+            tps[at] = { ...t, ...a,
+              ...(a.writes || t.writes ? { writes: list('writes', (v) => v) } : {}),
+              ...(a.probes || t.probes ? { probes: list('probes', (v) => loose(v.try)) } : {}) };
+          }
           const uni = (f) => { const seen = new Set(); return [...(old[f] || []), ...(item[f] || [])].filter((v) => { const k = f === 'variants' ? loose(v) : v; if (seen.has(k)) return false; seen.add(k); return true; }); };
           out[key][i] = { ...old, ...item, touchpoints: tps, reads: uni('reads'), ...(old.variants || item.variants ? { variants: uni('variants') } : {}), ...(old.roles || item.roles ? { roles: uni('roles') } : {}),
             ...(key === 'components' && old.usedBy !== 'all' && item.usedBy !== 'all' ? { usedBy: uni('usedBy') } : key === 'components' ? { usedBy: 'all' } : {}),
@@ -418,13 +428,21 @@ export function manualPlan(idx) {
         if (seen.has(id)) continue; seen.add(id);
         probes.push({ id, owner: o, tp, try: pr.try, expect: pr.expect || '', why: pr.why || '' });
       }
-      if (Array.isArray(tp.options) && tp.options.length >= 2) { const d = tp.dialog || ''; groups.set(d, [...(groups.get(d) || []), tp]); }
+      if (Array.isArray(tp.options) && tp.options.length >= 2) {
+        // What belongs to one form? The controls of one dialog, of one shared component, or the ones the
+        // model ties together with `form`. Loose switches on a page (a settings screen) are not a form:
+        // pairing fourteen unrelated settings gives a table nobody can use, so each gets its values once.
+        const form = tp.form ? 'form:' + loose(tp.form) : tp.dialog ? 'dialog:' + tp.dialog : o.kind === 'component' ? 'component' : 'solo:' + tp._loose;
+        groups.set(form, [...(groups.get(form) || []), tp]);
+      }
     }
-    for (const [dialog, tps] of groups) {
+    for (const [form, tps] of groups) {
       const factors = tps.map((t) => ({ name: t.name, values: t.options }));
+      const dialog = tps[0].dialog || null;
+      const title = tps[0].form || dialog || (form.startsWith('solo:') ? null : o.name);
       allPairs(factors).forEach((row) => {
         const values = row.map((v, i) => ({ name: factors[i].name, value: v }));
-        combos.push({ id: `combo:${o.id}:${loose(dialog)}:${values.map((x) => loose(x.name) + '=' + loose(x.value)).join('&')}`, owner: o, dialog: dialog || null, values, factors: factors.length });
+        combos.push({ id: `combo:${o.id}:${loose(dialog || '')}:${values.map((x) => loose(x.name) + '=' + loose(x.value)).join('&')}`, owner: o, dialog, form: title, values, factors: factors.length });
       });
     }
   }
@@ -514,14 +532,20 @@ export function effectCoverage(walks, idx, plan = effectPlan(idx)) {
  */
 export function compareExpected(graphs, model, opts = {}) {
   const by = opts.testedBy || ['manual', 'playwright'];
-  const idx = indexModel(model);
+  const idx = opts.idx || indexModel(model);
+  // Code that changed in this build (from `tapgraph changed`): its controls are owed a fresh test,
+  // whatever was tested before. "Fresh" = in a session that started after the change list was made.
+  const ch = opts.changed && Array.isArray(opts.changed.owners) ? opts.changed : null;
+  const chOwners = new Set(ch ? ch.owners : []); const chHazards = new Set(ch ? ch.hazards || [] : []);
+  const isFresh = (w) => !!ch && (!ch.at || (!!w.at && w.at >= ch.at));
+  const freshDone = new Set();
   const walks = graphs.flatMap((g) => g.walks.filter((w) => by.includes(w.source)).map((w) => ({ g, w, steps: w.steps })));
   const roleHit = (role, w) => role === '' || (w.role || '').toLowerCase() === role.toLowerCase();
 
   // What was observed: which model screens were reached, which touch points were on screen, which were used (and as whom).
   const seenScreens = new Set(); const testedScreens = new Set();
   const acts = new Set(); const done = new Map(); // owner+tp key -> Set<role>
-  const tk = (owner, tp) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog || ''}`;
+  const tk = (owner, tp) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog || ''}\u0001${tp.when || ''}`;
   for (const g of graphs) {
     for (const st of Object.values(g.states)) {
       const on = idx.screensFor(st);
@@ -532,15 +556,15 @@ export function compareExpected(graphs, model, opts = {}) {
   for (const { g, w } of walks) {
     for (const id of w.steps) {
       const t = g.transitions[id];
-      for (const { tp, owner } of idx.touched(t.label, g.states[t.from])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); }
+      for (const { tp, owner } of idx.touched(t.label, g.states[t.from])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); if (isFresh(w)) freshDone.add(k); }
     }
     // fields the tester typed into (typing is not a transition, but the field was used)
-    for (const x of w.typed || []) for (const { tp, owner } of idx.touched(x.label, g.states[x.state])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); }
+    for (const x of w.typed || []) for (const { tp, owner } of idx.touched(x.label, g.states[x.state])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); if (isFresh(w)) freshDone.add(k); }
   }
   const rolesFor = (owner) => (owner.kind === 'screen' && owner.roles.length ? owner.roles : ['']);
   const describe = (owner) => owner.tps.map((tp) => {
     const k = tk(owner, tp); const roles = rolesFor(owner); const d = done.get(k);
-    return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, when: tp.when || owner.when || null, does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
+    return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, when: tp.when || owner.when || null, ...(chOwners.has(owner.id) ? { changed: true, retested: freshDone.has(k) } : {}), does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
   });
   const screens = idx.owners.filter((o) => o.kind === 'screen').map((o) => ({ id: o.id, name: o.name, route: idx.byId.get(o.id)._route, seen: seenScreens.has(o.id), tested: testedScreens.has(o.id), touchpoints: describe(o) }));
   const components = idx.owners.filter((o) => o.kind === 'component').map((o) => ({ id: o.id, name: o.name, dialog: o.dialog, usedOn: o.screens.length, touchpoints: describe(o) }));
@@ -558,7 +582,7 @@ export function compareExpected(graphs, model, opts = {}) {
     for (const { g, w } of walks) best = Math.max(best, progressIn(g, w.steps, seq, idx, w.typed));
     const roles = rolesOfScreen(seq.steps[0].screen);
     const doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && progressIn(g, w.steps, seq, idx, w.typed) >= seq.steps.length));
-    return { roles, doneRoles, id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, needs: seq.needs, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
+    return { roles, doneRoles, ...(chHazards.has(seq.id) ? { changed: true, retested: walks.some(({ g, w }) => isFresh(w) && progressIn(g, w.steps, seq, idx, w.typed) >= seq.steps.length) } : {}), id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, needs: seq.needs, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
   });
 
   // Variants (empty / error / with data ...) cannot be recognised automatically; the tester ticks them in the side panel.
@@ -568,7 +592,7 @@ export function compareExpected(graphs, model, opts = {}) {
   const ticked = new Set(graphs.flatMap((g) => (g.checks || []).filter((c) => by.includes(c.source)).map((c) => c.id)));
   const manual = manualPlan(idx);
   const probes = manual.probes.map((p) => ({ id: p.id, owner: p.owner.id, on: p.owner.name, touch: p.tp.name, dialog: p.tp.dialog || null, try: p.try, expect: p.expect, why: p.why, seen: ticked.has(p.id) }));
-  const combos = manual.combos.map((c) => ({ id: c.id, owner: c.owner.id, on: c.owner.name, dialog: c.dialog, values: c.values, seen: ticked.has(c.id) }));
+  const combos = manual.combos.map((c) => ({ id: c.id, owner: c.owner.id, on: c.owner.name, dialog: c.dialog, form: c.form, values: c.values, seen: ticked.has(c.id) }));
 
   const plan = effectPlan(idx);
   const cov = effectCoverage(walks, idx, plan);
@@ -592,6 +616,8 @@ export function compareExpected(graphs, model, opts = {}) {
       effectPairs: plan.pairs, // every action × every place that shows what it changes: a size, not a to-do list
       variants: count(variants, (v) => v.seen),
       probes: count(probes, (v) => v.seen), combos: count(combos, (v) => v.seen),
+      // changed in this build and tested again since (touch points and risky sequences whose code changed)
+      ...(ch ? { changed: count([...tps, ...sequences].filter((x) => x.changed), (x) => x.retested), changedSince: ch.since || null } : {}),
       scenarios: { total: tps.length + sequences.length + variants.length + each.total + probes.length + combos.length, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length + each.done + handDone },
       // the same list, with touch points and sequences owed once per role that can reach them
       matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length + each.total + probes.length + combos.length, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length + each.done + handDone },
@@ -621,6 +647,12 @@ export function gapsMarkdown(cmp, limit = 60) {
   const perRole = [...[...cmp.screens, ...cmp.components].flatMap((x) => x.touchpoints.map((t) => ({ name: `${t.name} on ${x.name}`, roles: t.roles, doneRoles: t.doneRoles }))), ...cmp.sequences.map((q) => ({ name: q.name, roles: q.roles, doneRoles: q.doneRoles }))]
     .filter((x) => x.roles[0] !== '' && x.doneRoles.length && x.doneRoles.length < x.roles.length);
   if (perRole.length) L.push('## Done for some roles but not all', '', ...cut(perRole, (x) => `- ${x.name}: still to do as **${x.roles.filter((r) => !x.doneRoles.includes(r)).join(', ')}**`), '');
+  if (s.changed) {
+    L.splice(3, 0, `- **Changed${s.changedSince ? ' since ' + s.changedSince : ''} and tested again: ${s.changed.done}/${s.changed.total}** (controls and risky sequences whose code changed)`);
+    const owed = [...cmp.screens, ...cmp.components].flatMap((o) => o.touchpoints.filter((t) => t.changed && !t.retested).map((t) => `- **${t.name}** on ${o.name}${t.dialog ? ` (${t.dialog})` : ''}${t.tested ? ' (tested before this change)' : ''}`));
+    const owedSeq = cmp.sequences.filter((q) => q.changed && !q.retested).map((q) => `- [${q.kind}] **${q.name}**`);
+    if (owed.length || owedSeq.length) L.push('## Changed in this build and not tested since', '', ...cut([...owedSeq, ...owed], (x) => x), '');
+  }
   const openP = cmp.probes.filter((p) => !p.seen);
   if (openP.length) L.push('## Things to try that nobody has ticked', '', ...cut(openP, (p) => `- **${p.touch}** on ${p.on}${p.dialog ? ` (${p.dialog})` : ''}: ${p.try}${p.expect ? `. Expect: ${p.expect}` : ''}${p.why ? ` _(${p.why})_` : ''}`), '');
   const openC = cmp.combos.filter((c) => !c.seen);

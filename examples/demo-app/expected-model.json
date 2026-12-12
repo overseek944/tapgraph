@@ -248,7 +248,8 @@
             "Standard",
             "Express",
             "Pickup"
-          ]
+          ],
+          "form": "Order"
         },
         {
           "name": "Gift wrap",
@@ -257,7 +258,8 @@
           "options": [
             "off",
             "on"
-          ]
+          ],
+          "form": "Order"
         },
         {
           "name": "Full name",

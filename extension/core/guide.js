@@ -125,19 +125,22 @@ export function nextUp(ctx, cmp, here, opts = {}) {
   // ---- open work, gathered per place ----
   const places = new Map();
   const at = (sid) => {
-    if (!places.has(sid)) places.set(sid, { screen: sid, name: idx.byId.get(sid)?.name || sid, route: idx.byId.get(sid)?._route, open: { touchpoints: 0, probes: 0, combos: 0, variants: 0 }, examples: [] });
+    if (!places.has(sid)) places.set(sid, { screen: sid, name: idx.byId.get(sid)?.name || sid, route: idx.byId.get(sid)?._route, open: { touchpoints: 0, probes: 0, combos: 0, variants: 0, changed: 0 }, examples: [] });
     return places.get(sid);
   };
   const note = (p, kind, example) => { p.open[kind]++; if (example && p.examples.length < 3 && !p.examples.includes(example)) p.examples.push(example); };
   const ownerScreens = new Map(idx.owners.map((o) => [o.id, o.screens]));
   const away = (ownerId) => !!other && whenOf.get(ownerId) === other;
-  for (const s of cmp.screens) for (const t of s.touchpoints) if (!t.tested) { if (away(s.id) || (other && t.when === other)) elsewhereLayout.touchpoints++; else note(at(s.id), 'touchpoints', t.name); }
+  // a control whose code changed in this build is open again until someone presses it in a fresh session
+  const owed = (t) => !t.tested || (t.changed && !t.retested);
+  const kindOf = (t) => (t.changed && !t.retested ? 'changed' : 'touchpoints');
+  for (const s of cmp.screens) for (const t of s.touchpoints) if (owed(t)) { if (away(s.id) || (other && t.when === other)) elsewhereLayout.touchpoints++; else note(at(s.id), kindOf(t), t.name); }
   for (const c of cmp.components) {
-    const open = c.touchpoints.filter((t) => !t.tested);
+    const open = c.touchpoints.filter(owed);
     if (!open.length) continue;
     if (away(c.id)) { elsewhereLayout.touchpoints += open.length; continue; }
     const b = best(ownerScreens.get(c.id) || []);
-    if (b) for (const t of open) note(at(b.sid), 'touchpoints', t.dialog ? `${t.name} (in ${t.dialog})` : t.name);
+    if (b) for (const t of open) note(at(b.sid), kindOf(t), t.dialog ? `${t.name} (in ${t.dialog})` : t.name);
   }
   for (const [kind, list] of [['probes', cmp.probes || []], ['combos', cmp.combos || []]]) {
     for (const x of list) {
@@ -150,21 +153,22 @@ export function nextUp(ctx, cmp, here, opts = {}) {
   for (const v of cmp.variants || []) if (!v.seen && idx.byId.has(v.screen) && !away(v.screen)) note(at(v.screen), 'variants', null);
 
   const rank = (x) => (x.distance === null ? 1e6 : x.distance * 10 + (x.fromCode ? 5 : 0));
-  const placeList = [...places.values()].map((p) => ({ ...p, total: p.open.touchpoints + p.open.probes + p.open.combos + p.open.variants, here: hereScreens.includes(p.screen), ...reach(p.screen) }));
-  const elsewhere = placeList.filter((p) => !p.here).sort((a, b) => rank(a) - rank(b) || b.total - a.total);
+  const placeList = [...places.values()].map((p) => ({ ...p, total: p.open.touchpoints + p.open.probes + p.open.combos + p.open.variants + p.open.changed, here: hereScreens.includes(p.screen), ...reach(p.screen) }));
+  // what changed in this build comes first, wherever it is; then nearest
+  const elsewhere = placeList.filter((p) => !p.here).sort((a, b) => (b.open.changed ? 1 : 0) - (a.open.changed ? 1 : 0) || rank(a) - rank(b) || b.total - a.total);
 
   // ---- sequences nobody has finished: where each one starts ----
   const prio = { critical: 0, high: 1, medium: 2, normal: 2, low: 3 };
   const byId = new Map(idx.sequences.map((q) => [q.id, q]));
-  const sequences = cmp.sequences.filter((q) => q.status !== 'done' && byId.has(q.id)).filter((q) => {
+  const sequences = cmp.sequences.filter((q) => (q.status !== 'done' || (q.changed && !q.retested)) && byId.has(q.id)).filter((q) => {
     // a sequence with a step on a screen of the other layout cannot be walked in this window
     if (!byId.get(q.id).steps.some((st) => away(st.screen))) return true;
     elsewhereLayout.sequences++; return false;
   }).map((q) => {
     const first = byId.get(q.id).steps[0];
     const r = reach(first.screen);
-    return { id: q.id, kind: q.kind, name: q.name, priority: q.priority, needs: q.needs, total: q.total, start: { screen: idx.byId.get(first.screen)?.name || first.screen, touch: first.touch || null }, ...r };
-  }).sort((a, b) => (prio[a.priority] ?? 2) - (prio[b.priority] ?? 2) || rank(a) - rank(b));
+    return { id: q.id, kind: q.kind, name: q.name, priority: q.priority, needs: q.needs, changed: !!(q.changed && !q.retested), total: q.total, start: { screen: idx.byId.get(first.screen)?.name || first.screen, touch: first.touch || null }, ...r };
+  }).sort((a, b) => (b.changed ? 1 : 0) - (a.changed ? 1 : 0) || (prio[a.priority] ?? 2) - (prio[b.priority] ?? 2) || rank(a) - rank(b));
 
   return {
     here: placeList.find((p) => p.here) || null,

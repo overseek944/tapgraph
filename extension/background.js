@@ -100,6 +100,18 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'export') return respond(await exportTrace());
     if (msg.type === 'clear') return respond(await clearAll());
     // ---- journal: notes, and returning to an earlier point by replaying the tester's own steps ----
+    if (msg.type === 'bug' && session) {
+      const ts = Date.now();
+      const ev = { t: 'bug', title: String(msg.title || 'Bug').slice(0, 200), ts };
+      await loadCache(session);
+      await addEvent(session, `ev:${session.id}:${pad(ts, 14)}:${pad(9999998, 7)}`, ev);
+      forward(session, ev);
+      return respond(true);
+    }
+    if (msg.type === 'screenshot' && session) {
+      // Only on the tester's explicit "Report a bug". The picture goes into a file they download; it is never stored in the trace.
+      try { const tab = await chrome.tabs.get(session.tabId); return respond({ dataUrl: await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }) }); } catch (e) { return respond({ error: String(e && e.message || e) }); }
+    }
     if ((msg.type === 'mark' || msg.type === 'variant' || msg.type === 'check') && session) {
       const ts = Date.now();
       const ev = msg.type === 'mark' ? { t: 'mark', label: String(msg.label).slice(0, 200), ts } : msg.type === 'check' ? { t: 'check', id: String(msg.id).slice(0, 400), ts } : { t: 'variant', screen: msg.screen, variant: msg.variant, ts };

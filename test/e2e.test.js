@@ -199,12 +199,23 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await page.waitForTimeout(600);
     if (await page.getByLabel('Email').count()) { await page.getByLabel('Email').fill('qa@example.com'); await page.getByLabel('Password').fill('x'); await page.locator('#signin button').click(); }
     await page.getByRole('button', { name: 'Place order' }).waitFor({ timeout: 8000 });
-    await panel.getByText(/Combinations to try · Checkout · 6 of 6 left/i).waitFor({ timeout: 10000 });
+    await panel.getByText(/Combinations to try · Order · 6 of 6 left/i).waitFor({ timeout: 10000 });
     const co = await panel.locator('#main').innerText();
     assert.match(co, /Press it twice quickly/);                        // Place order has no in-flight guard, says the model
     assert.match(co, /Standard\s+off|Standard\s+on/);
     await panel.locator('table.combo button').first().click();
-    await panel.getByText(/Combinations to try · Checkout · 5 of 6 left/i).waitFor({ timeout: 5000 });
+    await panel.getByText(/Combinations to try · Order · 5 of 6 left/i).waitFor({ timeout: 5000 });
+
+    // Report a bug: one line from the tester; steps, requests, errors, a picture and the replayable session come with it.
+    await panel.locator('#bugbox > summary').click();
+    await panel.locator('#bug-title').fill('Checkout shows no total');
+    await panel.locator('#bug-download').click();
+    await panel.getByText(/Saved bug-[^ ]+\.md, \.png and \.trace\.json/).waitFor({ timeout: 10000 });
+    const md = await panel.evaluate(() => window.__lastBug);
+    assert.match(md, /^# Checkout shows no total/);
+    assert.match(md, /## Steps to reproduce[\s\S]*Click “Checkout”/);
+    assert.match(md, /Screenshot: `bug-/);
+    await panel.getByText('Bug reported: Checkout shows no total').waitFor({ timeout: 8000 });   // it is part of the session now
   } finally { server.close(); if (context) await context.close(); }
 });
 

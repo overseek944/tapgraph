@@ -47,6 +47,16 @@ export function analyze(g, opts = {}) {
       repro: shortest(group, 'errorRepro'),
     });
   }
+  // What testers reported from the side panel. A person saw it: it outranks anything the tool noticed by itself.
+  for (const b of g.bugs || []) {
+    const t = b.after ? g.transitions[b.after] : null;
+    findings.push({
+      kind: 'reported', severity: 'high', transitions: t ? [t.id] : [], state: b.state,
+      title: `Reported by a tester: ${b.title}`,
+      detail: t ? `After “${t.label}” on ${g.states[t.from].label}${b.role ? `, signed in as ${b.role}` : ''}.` : `On ${g.states[b.state]?.label || 'an unknown screen'}.`,
+      repro: t ? shortest([t], 'repro') : undefined,
+    });
+  }
   for (const t of ts) {
     const he = Object.keys(t.httpErrors);
     if (he.length) findings.push({ kind: 'http-error', severity: 'high', transitions: [t.id], title: `Request failed after “${t.label}” on ${g.states[t.from].label}`, detail: he.join(' · '), repro: shortest([t], 'errorRepro') });

@@ -464,7 +464,7 @@ test('probes and all-pairs combinations: generated from the model, ticked by the
   const m = { version: 1, screens: [{ id: 'checkout', name: 'Checkout', route: '/checkout', touchpoints: [
     { name: 'Place order', repeat: 'no in-flight guard (app.js:89)' },
     { name: 'Coupon code', probes: [{ try: 'Apply an unknown code', expect: 'a message', why: 'app.js:82' }] },
-    { name: 'Delivery', options: ['Standard', 'Express', 'Pickup'] }, { name: 'Gift wrap', options: ['off', 'on'] },
+    { name: 'Delivery', form: 'Order', options: ['Standard', 'Express', 'Pickup'] }, { name: 'Gift wrap', form: 'Order', options: ['off', 'on'] },
   ] }], hazards: [{ id: 'h', why: 'w', needs: 'two users', steps: [{ screen: 'checkout', touch: 'Place order' }] }] };
   assert.deepEqual(validateModel(m), []);
   assert.match(validateModel({ version: 1, screens: [{ id: 'a', route: '/a', touchpoints: [{ name: 'x', options: ['one'] }] }] }).join(), /options must be a list of at least two/);
@@ -472,6 +472,16 @@ test('probes and all-pairs combinations: generated from the model, ticked by the
   assert.equal(plan.probes.length, 2);
   assert.match(plan.probes.find((p) => p.tp.name === 'Place order').try, /twice/);
   assert.equal(plan.combos.length, 6);                                     // 3 x 2, every pair once
+  // switches that merely share a page are not a form: each value once, no pairing
+  const loose = manualPlan(indexModel({ version: 1, screens: [{ id: 's', route: '/s', touchpoints: [{ name: 'Theme', options: ['Light', 'Dark', 'Auto'] }, { name: 'Compact', options: ['off', 'on'] }] }] }));
+  assert.deepEqual(loose.combos.map((c) => c.values.map((v) => v.name + '=' + v.value).join()), ['Theme=Light', 'Theme=Dark', 'Theme=Auto', 'Compact=off', 'Compact=on']);
+  // a second pass over a unit adds probes and options to controls the first pass already described
+  const { mergeModels } = await import('../src/core/expected.js');
+  const two = mergeModels([
+    { version: 1, screens: [{ id: 'a', route: '/a', touchpoints: [{ name: 'Save', does: 'POST /a', writes: ['x'] }] }] },
+    { version: 1, screens: [{ id: 'a', route: '/a', touchpoints: [{ name: 'Save', does: 'ignored: the first reading stands', writes: ['y'], repeat: 'no guard (a.js:3)', probes: [{ try: 'Save with the name empty' }] }] }] },
+  ]);
+  assert.deepEqual(two.screens[0].touchpoints, [{ name: 'Save', does: 'POST /a', writes: ['x', 'y'], repeat: 'no guard (a.js:3)', probes: [{ try: 'Save with the name empty' }] }]);
 
   const S = snap('/checkout', ['Place order', 'Coupon code', 'Delivery', 'Gift wrap']);
   const t = trace('m', 'manual', [{ t: 'snapshot', snap: S }, { t: 'check', id: plan.probes[0].id }, { t: 'check', id: plan.combos[0].id }]);
@@ -521,7 +531,7 @@ test('where next: nearest untested ground first, recorded routes before routes t
   assert.equal(n.here, null, 'everything on Home was pressed');
   assert.deepEqual(n.places.map((p) => p.screen), ['list', 'settings', 'item', 'advanced', 'island'], 'nearest first; a recorded route beats a route from the code; unreachable last');
   assert.equal(by.list.distance, 1);
-  assert.deepEqual(by.list.open, { touchpoints: 1, probes: 1, combos: 0, variants: 0 });   // Delete was never pressed, and has a probe
+  assert.deepEqual(by.list.open, { touchpoints: 1, probes: 1, combos: 0, variants: 0, changed: 0 });   // Delete was never pressed, and has a probe
   assert.deepEqual(by.item.steps.map((l) => l.press), ['List', 'Open item']);
   assert.equal(by.item.fromCode, false);
   assert.deepEqual([by.advanced.distance, by.advanced.fromCode, by.advanced.steps.map((l) => l.press)], [2, true, ['Settings', 'Advanced']], 'nobody has been there: the code says how');
@@ -579,4 +589,88 @@ test('layouts: one address, two screens; a click in the wide window does not tic
   assert.deepEqual(mi.touched('Save', { route: '/budget', vw: 1400 }).map((h) => h.tp.when), [null]);
   assert.deepEqual(mi.touched('Save', { route: '/budget', vw: 400 }).map((h) => h.tp.when).sort(), ['narrow', null].sort(), 'narrow window: the unmarked one may be shared, so both count');
   assert.deepEqual(mi.touched('Open sheet', { route: '/budget', vw: 1400 }), []);
+});
+
+test('bug report: steps, requests, errors and the code\'s view are filled in; a reported bug warns the next tester', async () => {
+  const { prepare, advise, bugReport, timeline } = await import('../src/core/live.js');
+  const m = { version: 1, screens: [{ id: 'cart', name: 'Cart', route: '/cart', touchpoints: [{ name: 'Remove', does: 'removes the line; no request', writes: ['cart.lines'] }, { name: 'Apply coupon', writes: ['cart.coupon'] }] }],
+    hazards: [{ id: 'stale', name: 'Coupon outlives its item', why: 'removeLine() keeps the coupon (cart.js:22)', steps: [{ screen: 'cart', touch: 'Apply coupon' }, { screen: 'cart', touch: 'Remove' }] }] };
+  const C = snap('/cart', ['Remove', 'Apply coupon']); const C2 = snap('/cart', ['Remove', 'Remove coupon']); const E = snap('/cart', ['Continue shopping']);
+  const t = trace('s', 'manual', [{ t: 'snapshot', snap: C }, click(C, 'Apply coupon'), { t: 'snapshot', snap: C2 }, click(C2, 'Remove'),
+    { t: 'request', method: 'POST', url: 'http://app.test/api/cart', status: 500 }, { t: 'error', message: 'TypeError: price' }, { t: 'snapshot', snap: E }]);
+  t.meta = { tester: 'asha', role: 'customer', build: '2.14' };
+  const ctx = prepare(null, m);
+  const md = bugReport(ctx, t, { title: 'Cart breaks after removing the item', actual: 'blank total', expected: 'empty cart', screenshot: 'bug.png', traceFile: 'bug.trace.json' });
+  assert.match(md, /^# Cart breaks after removing the item/);
+  assert.match(md, /tester asha, signed in as customer, build 2\.14/);
+  assert.match(md, /1\. Click “Apply coupon”[^\n]*\n2\. Click “Remove”/);
+  assert.match(md, /\*\*Failed requests: POST \/api\/cart → 500\*\*/);
+  assert.match(md, /\*\*JavaScript errors: TypeError: price\*\*/);
+  assert.match(md, /“Remove” \(Cart\): removes the line; no request\. Changes: cart\.lines/);
+  assert.match(md, /Risky sequence just completed: \*\*Coupon outlives its item\*\*\. removeLine\(\) keeps the coupon/);
+  assert.match(md, /Screenshot: `bug\.png`/);
+  assert.doesNotMatch(md, /undefined|\[object/);
+
+  // the bug is an event in the trace: it shows in the journal, in the team map's findings, and on that control next time
+  t.events.push({ t: 'bug', title: 'Cart breaks after removing the item', ts: 5 });
+  assert.ok(timeline(ctx, t).steps.some((s) => s.note && /Bug reported: Cart breaks/.test(s.label)));
+  const map = buildGraph([t]);
+  assert.equal(map.bugs.length, 1);
+  assert.ok(analyze(map).findings.some((f) => f.kind === 'reported' && /Cart breaks/.test(f.title) && f.repro.length === 2));
+  const later = trace('s2', 'manual', [{ t: 'snapshot', snap: C }, click(C, 'Apply coupon'), { t: 'snapshot', snap: C2 }]);
+  const a = advise(prepare(map, m), later);
+  assert.match(a.touchpoints.find((x) => x.label === 'Remove').warn, /bug reported here: Cart breaks/);
+});
+
+test('changed in this build: controls whose code changed are owed a fresh test, and come first', async () => {
+  const { compareExpected, gapsMarkdown } = await import('../src/core/expected.js');
+  const { prepare, advise } = await import('../src/core/live.js');
+  const { nextUp } = await import('../src/core/guide.js');
+  const m = { version: 1, screens: [
+    { id: 'home', name: 'Home', route: '/', touchpoints: [{ name: 'List', goesTo: 'list' }, { name: 'Billing', goesTo: 'billing' }] },
+    { id: 'list', name: 'Item list', route: '/list', touchpoints: [{ name: 'Delete' }] },
+    { id: 'billing', name: 'Billing', route: '/billing', touchpoints: [{ name: 'Pay' }] },
+  ], hazards: [{ id: 'pay-twice', why: 'w', steps: [{ screen: 'billing', touch: 'Pay' }] }] };
+  const H = snap('/', ['List', 'Billing']); const L = snap('/list', ['Delete']); const B = snap('/billing', ['Pay']); const B2 = snap('/billing', ['Pay', 'Receipt']);
+  // last week a tester pressed everything
+  const old = trace('old', 'manual', [{ t: 'snapshot', snap: H }, click(H, 'List'), { t: 'snapshot', snap: L }, click(L, 'Delete'), { t: 'snapshot', snap: snap('/list', ['Delete', 'Undo']) },
+    { t: 'reset' }, { t: 'snapshot', snap: H }, click(H, 'Billing'), { t: 'snapshot', snap: B }, click(B, 'Pay'), { t: 'snapshot', snap: B2 }]);
+  old.startedAt = '2026-12-01T10:00:00.000Z';
+  const map = buildGraph([old]);
+  assert.equal(compareExpected([map], m).summary.touchpoints.done, 4);
+  // today's build touched the billing code
+  const changed = { since: 'v2.13', at: '2026-12-10T00:00:00.000Z', owners: ['billing'], hazards: ['pay-twice'] };
+  const before = compareExpected([map], m, { changed });
+  assert.deepEqual(before.summary.changed, { total: 2, done: 0 });                 // Pay, and the hazard about it
+  assert.equal(before.summary.touchpoints.done, 4, 'ordinary coverage is not rewritten');
+  assert.match(gapsMarkdown(before), /Changed since v2\.13 and tested again: 0\/2[\s\S]*## Changed in this build and not tested since[\s\S]*\*\*Pay\*\* on Billing \(tested before this change\)/);
+
+  const ctx = prepare(map, m, { changed });
+  const now = trace('now', 'manual', [{ t: 'snapshot', snap: H }]); now.startedAt = '2026-12-11T09:00:00.000Z';
+  const n = nextUp(ctx, compareExpected([map, buildGraph([now])], m, { changed }), Object.values(map.states).find((s) => s.route === '/'));
+  assert.deepEqual(n.places.map((p) => [p.screen, p.open.changed]), [['billing', 1]], 'nothing else is open; the changed place is');
+  assert.deepEqual(n.sequences.map((q) => [q.id, q.changed]), [['pay-twice', true]]);
+
+  now.events.push(click(H, 'Billing'), { t: 'snapshot', snap: B });
+  assert.equal(advise(ctx, now).touchpoints.find((t) => t.label === 'Pay').changed, true);
+  now.events.push(click(B, 'Pay'), { t: 'snapshot', snap: B2 });
+  const after = compareExpected([map, buildGraph([now])], m, { changed });
+  assert.deepEqual(after.summary.changed, { total: 2, done: 2 });
+});
+
+test('changed files become screens, components and risky sequences (tapgraph changed)', async () => {
+  const { changedFrom } = await import('../src/setup/changed.js');
+  const model = { version: 1, screens: [{ id: 'cart', route: '/cart', source: ['src/pages/Cart.tsx:12'] }, { id: 'orders', route: '/orders' }, { id: 'help', route: '/help', source: ['src/pages/Help.tsx'] }],
+    components: [{ id: 'coupon-box', usedBy: ['cart'], source: ['src/ui/CouponBox.tsx'] }, { id: 'legacy-menu', usedBy: 'all' }],
+    hazards: [{ id: 'stale-coupon', why: 'w', source: ['src/store/cart.ts:22', 'src/pages/Cart.tsx:40'], steps: [{ screen: 'cart' }] }, { id: 'other', why: 'w', source: ['src/pages/Help.tsx:3'], steps: [{ screen: 'help' }] }] };
+  const units = [{ id: 'u-pages', files: ['src/pages/Cart.tsx', 'src/pages/Orders.tsx', 'src/pages/Help.tsx'] }, { id: 'u-ui', files: ['src/ui/CouponBox.tsx', 'src/ui/Menu.tsx'] }, { id: 'u-store', files: ['src/store/cart.ts'] }];
+  const parts = { 'u-pages': { screens: model.screens }, 'u-ui': { components: model.components }, 'u-store': {} };
+  const c = changedFrom({ files: ['src/store/cart.ts', 'src/ui/Menu.tsx', 'docs/readme.md'], units, parts, model, since: 'v1', at: '2026-12-10T00:00:00.000Z' });
+  assert.deepEqual(c.units.sort(), ['u-store', 'u-ui']);
+  assert.deepEqual(c.owners, ['legacy-menu'], 'coupon-box names its file and that file did not change; legacy-menu names none, so its unit decides');
+  assert.equal(c.coarse, 1);
+  assert.deepEqual(c.hazards, ['stale-coupon'], 'the hazard cites cart.ts');
+  assert.deepEqual(c.outsideModel, ['docs/readme.md']);
+  const c2 = changedFrom({ files: ['src/pages/Cart.tsx'], units, parts, model });
+  assert.deepEqual(c2.owners.sort(), ['cart', 'orders'], 'cart cites the file; orders names no file and shares the unit; help names another file');
 });

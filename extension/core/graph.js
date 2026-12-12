@@ -32,6 +32,8 @@ export function buildGraph(traces, config = {}) {
     walks: /** @type {any[]} */ ([]),
     /** screen variants a tester ticked as seen: {screen, variant, source, role} */
     variantsSeen: /** @type {any[]} */ ([]),
+    /** bugs testers reported from the side panel: {title, after (transition id), state, source, role, ts, trace} */
+    bugs: /** @type {any[]} */ ([]),
     /** probes and combinations a tester ticked as tried: {id, source, role} */
     checks: /** @type {any[]} */ ([]),
     /**
@@ -69,7 +71,7 @@ export function buildGraph(traces, config = {}) {
     let walk = /** @type {any} */ (null);
     const role = trace.meta?.role || '';
     const startWalk = (entry, full) => {
-      walk = { trace: trace.id, source, role, entry, steps: [] };
+      walk = { trace: trace.id, source, role, at: trace.startedAt || null, entry, steps: [] };
       if (!g.entries.includes(entry)) g.entries.push(entry);
       if (full && !g.fine.entries.includes(full)) g.fine.entries.push(full);
     };
@@ -155,6 +157,9 @@ export function buildGraph(traces, config = {}) {
         pend.errors.push(ev.message);
       } else if (ev.t === 'dialog' && pend) {
         pend.dialogs.push(ev.message);
+      } else if (ev.t === 'bug') {
+        finalize();
+        g.bugs.push({ title: ev.title, after: walk && walk.steps.length ? walk.steps[walk.steps.length - 1] : null, state: cur, source, role, ts: ev.ts, trace: trace.id });
       } else if (ev.t === 'check') {
         if (ev.id && !g.checks.some((c) => c.id === ev.id && c.role === role && c.source === source)) g.checks.push({ id: ev.id, source, role });
       } else if (ev.t === 'variant') {

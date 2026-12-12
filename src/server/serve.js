@@ -18,8 +18,8 @@ import { nextUp } from '../core/guide.js';
 
 /** @param {{port?:number, map?:any, model?:any, tracesDir?:string, log?:(s:string)=>void}} opts */
 export function startServer(opts = {}) {
-  const { port = 7717, map = null, model = null, tracesDir = 'traces', log = () => {} } = opts;
-  const ctx = prepare(map, model);
+  const { port = 7717, map = null, model = null, changed = null, tracesDir = 'traces', log = () => {} } = opts;
+  const ctx = prepare(map, model, { changed });
   const idx = indexModel(model || { version: 1, screens: [] });
   /** @type {Map<string, any>} */ const sessions = new Map();
   let current = /** @type {any} */ (null);
@@ -53,7 +53,7 @@ export function startServer(opts = {}) {
   const gaps = () => {
     if (!model) return { note: 'No code model loaded. Start the server with --model expected-model.json.' };
     const graphs = [...(map ? [map] : []), ...(current ? [buildGraph([current], ctx.cfg)] : [])];
-    const c = compareExpected(graphs, model);
+    const c = compareExpected(graphs, model, { changed });
     return { summary: c.summary, openSequences: c.sequences.filter((q) => q.status !== 'done'), screensNeverReached: c.screens.filter((s) => !s.seen).map((s) => ({ name: s.name, route: s.route })), notInModel: c.unexpected };
   };
 
@@ -64,7 +64,7 @@ export function startServer(opts = {}) {
     const a = /** @type {any} */ (advise(ctx, current));
     if (!a.ready) return { note: 'The session has no page yet.' };
     const graphs = [...(map ? [map] : []), buildGraph([current], ctx.cfg)];
-    return { at: { screen: a.screen.label, route: a.screen.route }, ...nextUp(ctx, compareExpected(graphs, model), a.screen, { limit }) };
+    return { at: { screen: a.screen.label, route: a.screen.route }, ...nextUp(ctx, compareExpected(graphs, model, { changed }), a.screen, { limit }) };
   };
 
   const server = createServer((req, res) => {
@@ -79,6 +79,7 @@ export function startServer(opts = {}) {
     if (url.pathname === '/health') return json(200, { ok: true, map: !!map, model: !!model, session: current?.id || null, seq });
     if (url.pathname === '/map') return map ? json(200, map) : json(404, {});
     if (url.pathname === '/model') return model ? json(200, model) : json(404, {});
+    if (url.pathname === '/changed') return changed ? json(200, changed) : json(404, {});
     if (url.pathname === '/live') return json(200, live());
     if (url.pathname === '/history') return json(200, history(Number(url.searchParams.get('n') || 20)));
     if (url.pathname === '/gaps') return json(200, gaps());

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // @ts-check
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { buildGraph } from '../src/core/graph.js';
 import { analyze } from '../src/core/coverage.js';
 import { suggest } from '../src/core/paths.js';
@@ -29,10 +29,14 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
       Flow changes between two builds.
 
   Live co-pilot (see docs/COPILOT.md)
-  tapgraph serve [--map graph.json] [--model expected-model.json] [--traces traces/] [--port 7717]
+  tapgraph serve [--map graph.json] [--model expected-model.json] [--changed changed.json] [--traces traces/] [--port 7717]
       Local hub: the Chrome side panel streams the tester's session here, an AI agent follows it.
   tapgraph mcp [--server http://127.0.0.1:7717]
-      MCP server (stdio) for Claude Code or any MCP client: live, wait_for_activity, history, gaps, hint.
+      MCP server (stdio) for Claude Code or any MCP client: live, wait_for_activity, history, gaps, next, hint.
+
+  tapgraph changed --since <git-ref> [--dir <repo-dir>] [--model expected-model.json] [-o changed.json]
+      What a build changed, in testers' terms: the screens, components and risky sequences whose code
+      differs from <git-ref>. The panel then marks those controls and leads the tester to them first.
 
   Codebase setup (see agent/SETUP.md)
   tapgraph code-scan <repo-dir> [--max-unit-loc 4000] [--reset]
@@ -110,7 +114,7 @@ try {
   } else if (cmd === 'serve') {
     const { startServer } = await import('../src/server/serve.js');
     const hub = await startServer({
-      port: Number(flags.port || 7717), map: flags.map ? readJson(flags.map) : null, model: flags.model ? readJson(flags.model) : null,
+      port: Number(flags.port || 7717), map: flags.map ? readJson(flags.map) : null, model: flags.model ? readJson(flags.model) : null, changed: flags.changed ? readJson(flags.changed) : null,
       tracesDir: flags.traces || 'traces', log: (m) => console.error(m),
     });
     console.error(`TapGraph hub on ${hub.url}  (map: ${flags.map || 'none'}, code model: ${flags.model || 'none'})\nIn the side panel: open "Session, map and export" and press Connect. Ctrl+C to stop.`);
@@ -240,10 +244,22 @@ try {
       if (lint.length) { console.error(`${lint.length} warnings${flags.all ? '' : ' (first 20; --all for the rest)'}:\n  ` + (flags.all ? lint : lint.slice(0, 20)).join('\n  ')); if (flags.warnings) write(flags.warnings, lint.join('\n') + '\n'); }
       console.log('model is valid');
     }
+  } else if (cmd === 'changed') {
+    const { gitChangedFiles, changedForRepo } = await import('../src/setup/changed.js');
+    const dir = flags.dir || '.';
+    if (!flags.since && !flags.files) throw new Error('changed needs --since <git ref> (a tag, branch or commit of the last tested build) or --files a,b,c');
+    const files = flags.files ? String(flags.files).split(',').map((f) => f.trim()).filter(Boolean) : gitChangedFiles(dir, String(flags.since));
+    const model = flags.model ? readJson(flags.model) : existsSync(join(dir, 'expected-model.json')) ? readJson(join(dir, 'expected-model.json')) : null;
+    const out = changedForRepo(dir, files, { model, since: flags.since ? String(flags.since) : undefined, at: flags.at ? String(flags.at) : undefined });
+    const to = flags.o || join(dir, '.tapgraph', 'changed.json');
+    write(to, JSON.stringify(out, null, 1));
+    console.log(`${out.files} changed files in ${out.units.length} units: ${out.owners.length} screens and components and ${out.hazards.length} risky sequences are owed a fresh test.` +
+      (out.coarse ? ` ${out.coarse} of them name no source file in the model, so they are listed because their whole unit changed.` : '') +
+      (out.outsideModel.length ? ` ${out.outsideModel.length} changed files are outside the model (tests, data, or code the setup did not read).` : '') + `\nUse it: tapgraph serve --changed ${to}   or   tapgraph gaps graph.json --model expected-model.json --changed ${to}`);
   } else if (cmd === 'gaps') {
     const { compareExpected, gapsMarkdown } = await import('../src/core/expected.js');
     if (!flags.model) throw new Error('gaps needs --model expected-model.json');
-    const md = gapsMarkdown(compareExpected([readJson(pos[0])], readJson(flags.model), { testedBy }));
+    const md = gapsMarkdown(compareExpected([readJson(pos[0])], readJson(flags.model), { testedBy, changed: flags.changed ? readJson(flags.changed) : undefined }));
     if (flags.o) write(flags.o, md); else console.log(md);
   } else {
     console.log(HELP);
