@@ -49,7 +49,7 @@ const routes = {
     if (!state.user) { state.next = '#/checkout'; return go('#/signin'); }
     // PLANTED BUG 2: nothing checks that the cart still has items, so coming Back here after
     // ordering shows a live "Place order" button for an empty cart.
-    view.innerHTML = `<h1>Checkout</h1><form id="order"><label>Full name <input name="name" required></label><label>Address <input name="address" required></label><button>Place order</button></form>`;
+    view.innerHTML = `<h1>Checkout</h1><form id="order"><label>Full name <input name="name" required></label><label>Address <input name="address" required></label><label>Delivery <select name="delivery"><option>Standard</option><option>Express</option><option>Pickup</option></select></label><label><input type="checkbox" name="gift"> Gift wrap</label><button>Place order</button></form>`;
   },
   signin: () => {
     view.innerHTML = '<h1>Sign in</h1><form id="signin"><label>Email <input name="email" type="email" required></label><label>Password <input name="password" type="password" required></label><button>Sign in</button></form>';
@@ -88,7 +88,7 @@ document.addEventListener('submit', async (e) => {
     go(next);
   } else if (e.target.id === 'order') {
     const items = state.cart.lines.reduce((a, l) => a + l.qty, 0);
-    const res = await fetch('/api/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: f.get('name'), items: state.cart.lines }) });
+    const res = await fetch('/api/orders', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: f.get('name'), items: state.cart.lines, delivery: f.get('delivery'), gift: !!f.get('gift') }) });
     if (!res.ok) return; // failure is swallowed: the user sees nothing
     state.orders.push({ id: (await res.json()).id, items });
     state.cart = { lines: [], coupon: null };

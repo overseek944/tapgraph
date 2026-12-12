@@ -79,9 +79,18 @@ const patternMatches = (stateRoute, modelRoute) => {
   return b.every((seg, i) => seg === ':id' || seg === a[i]);
 };
 /** is this state inside the dialog the model says the control lives in? (no dialog in the model = anywhere) */
-const inDialog = (state, tp) => !tp || !tp.dialog || looseEq(loose(state.dialog || ''), loose(tp.dialog));
+/** is a control that the model places in `tp.dialog` reachable in this state? (no dialog on the control: always) */
+export const inDialog = (state, tp) => !tp || !tp.dialog || looseEq(loose(state.dialog || ''), loose(tp.dialog));
 
 /** @param {any} m @param {{partial?:boolean}} [opts] partial: a per-unit part file, which may refer to screens defined in other parts */
+/** optional parts of a touch point: `options` (the values a control can take), `probes` (things worth trying on it), `repeat` */
+function tpErrors(t, where) {
+  const e = [];
+  if (t.options !== undefined && !(Array.isArray(t.options) && t.options.length >= 2 && t.options.every((o) => typeof o === 'string' && o))) e.push(`${where}, touch point "${t.name}": options must be a list of at least two texts`);
+  if (t.probes !== undefined && !(Array.isArray(t.probes) && t.probes.every((p) => p && typeof p.try === 'string' && p.try))) e.push(`${where}, touch point "${t.name}": each probe needs "try" (what to do), and should say "expect" and "why"`);
+  return e;
+}
+
 export function validateModel(m, opts = {}) {
   const errors = [];
   if (!m || m.version !== 1) errors.push('version must be 1');
@@ -90,12 +99,12 @@ export function validateModel(m, opts = {}) {
     if (!s.id || !s.route) errors.push(`screen needs id and route: ${JSON.stringify(s).slice(0, 80)}`);
     if (ids.has(s.id)) errors.push(`duplicate screen id ${s.id}`);
     ids.add(s.id);
-    for (const t of s.touchpoints || []) if (!t.name) errors.push(`touch point without name on screen ${s.id}`);
+    for (const t of s.touchpoints || []) { if (!t.name) errors.push(`touch point without name on screen ${s.id}`); errors.push(...tpErrors(t, `screen ${s.id}`)); }
   }
   for (const c of m?.components || []) {
     if (!c.id || !(c.usedBy === 'all' || Array.isArray(c.usedBy))) errors.push(`component needs id and usedBy (list of screen ids, or "all"): ${c.id || '?'}`);
     if (!opts.partial && Array.isArray(c.usedBy)) for (const sid of c.usedBy) if (!ids.has(sid)) errors.push(`component ${c.id}: unknown screen "${sid}"`);
-    for (const t of c.touchpoints || []) if (!t.name) errors.push(`touch point without name in component ${c.id}`);
+    for (const t of c.touchpoints || []) { if (!t.name) errors.push(`touch point without name in component ${c.id}`); errors.push(...tpErrors(t, `component ${c.id}`)); }
   }
   for (const kind of ['journeys', 'hazards']) {
     for (const j of m?.[kind] || []) {
@@ -302,6 +311,73 @@ const wKey = (owner, tp, st) => `${owner.id}\u0001${tp._loose}\u0001${tp.dialog 
 const rKey = (st, owner) => `${st}\u0001${owner.id}`;
 
 /**
+ * All-pairs covering set: the fewest rows we can find greedily such that every value of every factor
+ * appears with every value of every other factor at least once. Six on/off switches are 64 combinations
+ * but about 8 rows. With one factor it is simply each value once.
+ * @param {{name:string, values:string[]}[]} factors @returns {string[][]} rows, one value per factor
+ */
+export function allPairs(factors) {
+  const n = factors.length;
+  if (!n) return [];
+  if (n === 1) return factors[0].values.map((v) => [v]);
+  const key = (i, a, j, b) => `${i}\u0001${a}\u0001${j}\u0001${b}`;
+  const open = new Set();
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (const a of factors[i].values) for (const b of factors[j].values) open.add(key(i, a, j, b));
+  const rows = [];
+  while (open.size) {
+    const [i0, a0, j0, b0] = open.values().next().value.split('\u0001');
+    const row = Array(n).fill(null); row[+i0] = a0; row[+j0] = b0;
+    for (let k = 0; k < n; k++) {
+      if (row[k] !== null) continue;
+      let bestV = factors[k].values[0]; let bestN = -1;
+      for (const v of factors[k].values) {
+        let c = 0;
+        for (let m = 0; m < n; m++) if (row[m] !== null) c += open.has(m < k ? key(m, row[m], k, v) : key(k, v, m, row[m])) ? 1 : 0;
+        if (c > bestN) { bestN = c; bestV = v; }
+      }
+      row[k] = bestV;
+    }
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) open.delete(key(i, row[i], j, row[j]));
+    rows.push(row);
+  }
+  return rows;
+}
+
+const REPEAT_PROBE = { try: 'Press it twice quickly', expect: 'It happens once. A second record, a second request or an error is the bug.' };
+
+/**
+ * Scenarios only a person can tick, generated from what the model says about single controls:
+ * - probes: things worth trying on one control, written by the setup agent from the code behind it
+ *   (a boundary the validation allows, a format it rejects, a second press nothing blocks);
+ * - combos: for a form whose controls have `options`, an all-pairs set of value combinations.
+ * Ids are stable across re-merges as long as the names stay the same.
+ */
+export function manualPlan(idx) {
+  const probes = []; const combos = [];
+  for (const o of idx.owners) {
+    const groups = new Map();
+    for (const tp of o.tps) {
+      const list = [...(tp.probes || []), ...(tp.repeat ? [{ ...REPEAT_PROBE, why: typeof tp.repeat === 'string' ? tp.repeat : 'the code does not block a second press while the first is still running' }] : [])];
+      const seen = new Set();
+      for (const pr of list) {
+        const id = `probe:${o.id}:${tp._loose}${tp.dialog ? '@' + loose(tp.dialog) : ''}:${loose(pr.try).slice(0, 60)}`;
+        if (seen.has(id)) continue; seen.add(id);
+        probes.push({ id, owner: o, tp, try: pr.try, expect: pr.expect || '', why: pr.why || '' });
+      }
+      if (Array.isArray(tp.options) && tp.options.length >= 2) { const d = tp.dialog || ''; groups.set(d, [...(groups.get(d) || []), tp]); }
+    }
+    for (const [dialog, tps] of groups) {
+      const factors = tps.map((t) => ({ name: t.name, values: t.options }));
+      allPairs(factors).forEach((row) => {
+        const values = row.map((v, i) => ({ name: factors[i].name, value: v }));
+        combos.push({ id: `combo:${o.id}:${loose(dialog)}:${values.map((x) => loose(x.name) + '=' + loose(x.value)).join('&')}`, owner: o, dialog: dialog || null, values, factors: factors.length });
+      });
+    }
+  }
+  return { probes, combos };
+}
+
+/**
  * The cause→effect plan: for each piece of state, who changes it and who shows it.
  *   causes  : one per (touch point, state it writes) that has a reader elsewhere
  *   effects : one per (state, owner that shows it) that has a writer elsewhere
@@ -428,11 +504,17 @@ export function compareExpected(graphs, model, opts = {}) {
     for (const { g, w } of walks) best = Math.max(best, progressIn(g, w.steps, seq, idx, w.typed));
     const roles = rolesOfScreen(seq.steps[0].screen);
     const doneRoles = roles.filter((r) => walks.some(({ g, w }) => roleHit(r, w) && progressIn(g, w.steps, seq, idx, w.typed) >= seq.steps.length));
-    return { roles, doneRoles, id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
+    return { roles, doneRoles, id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, needs: seq.needs, total: seq.steps.length, done: best, status: best >= seq.steps.length ? 'done' : best ? 'partial' : 'untouched' };
   });
 
   // Variants (empty / error / with data ...) cannot be recognised automatically; the tester ticks them in the side panel.
   const variants = idx.screens.flatMap((s) => (s.variants || []).map((v) => ({ screen: s.id, screenName: s.name || s.id, variant: v, seen: graphs.some((g) => (g.variantsSeen || []).some((x) => x.screen === s.id && x.variant === v && by.includes(x.source))) })));
+
+  // Probes and combinations are ticked by the tester too (`check` events in the trace).
+  const ticked = new Set(graphs.flatMap((g) => (g.checks || []).filter((c) => by.includes(c.source)).map((c) => c.id)));
+  const manual = manualPlan(idx);
+  const probes = manual.probes.map((p) => ({ id: p.id, on: p.owner.name, touch: p.tp.name, dialog: p.tp.dialog || null, try: p.try, expect: p.expect, why: p.why, seen: ticked.has(p.id) }));
+  const combos = manual.combos.map((c) => ({ id: c.id, on: c.owner.name, dialog: c.dialog, values: c.values, seen: ticked.has(c.id) }));
 
   const plan = effectPlan(idx);
   const cov = effectCoverage(walks, idx, plan);
@@ -443,8 +525,9 @@ export function compareExpected(graphs, model, opts = {}) {
   const count = (list, f) => ({ total: list.length, done: list.filter(f).length });
   const seqDone = sequences.filter((s) => s.status === 'done').length;
   const each = { total: causes.length + effects.length, done: causes.filter((c) => c.done).length + effects.filter((e) => e.done).length };
+  const handDone = probes.filter((p) => p.seen).length + combos.filter((c) => c.seen).length;
   return {
-    screens, components, unexpected, sequences, variants, causes, effects,
+    screens, components, unexpected, sequences, variants, causes, effects, probes, combos,
     summary: {
       screens: count(screens, (s) => s.tested), screensSeen: count(screens, (s) => s.seen),
       touchpoints: count(tps, (t) => t.tested),
@@ -454,9 +537,10 @@ export function compareExpected(graphs, model, opts = {}) {
       effects: each, causes: count(causes, (c) => c.done), effectPlaces: count(effects, (e) => e.done),
       effectPairs: plan.pairs, // every action × every place that shows what it changes: a size, not a to-do list
       variants: count(variants, (v) => v.seen),
-      scenarios: { total: tps.length + sequences.length + variants.length + each.total, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length + each.done },
+      probes: count(probes, (v) => v.seen), combos: count(combos, (v) => v.seen),
+      scenarios: { total: tps.length + sequences.length + variants.length + each.total + probes.length + combos.length, done: tps.filter((t) => t.tested).length + seqDone + variants.filter((v) => v.seen).length + each.done + handDone },
       // the same list, with touch points and sequences owed once per role that can reach them
-      matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length + each.total, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length + each.done },
+      matrix: { total: [...tps, ...sequences].reduce((a, x) => a + x.roles.length, 0) + variants.length + each.total + probes.length + combos.length, done: [...tps, ...sequences].reduce((a, x) => a + x.doneRoles.length, 0) + variants.filter((v) => v.seen).length + each.done + handDone },
       roles: [...new Set(idx.screens.flatMap((s) => s.roles || []))],
     },
   };
@@ -466,21 +550,27 @@ export function gapsMarkdown(cmp, limit = 60) {
   const s = cmp.summary;
   const cut = (items, f) => [...items.slice(0, limit).map(f), ...(items.length > limit ? [`- … and ${items.length - limit} more`] : [])];
   const L = ['# What the code says exists vs what testers have covered', '',
-    `- **Scenarios covered: ${s.scenarios.done}/${s.scenarios.total}** (touch points + cause→effect checks + screen variants + journeys + risky sequences)`,
+    `- **Scenarios covered: ${s.scenarios.done}/${s.scenarios.total}** (touch points + cause→effect checks + screen variants + things to try + combinations + journeys + risky sequences)`,
     `- Screens tested: **${s.screens.done}/${s.screens.total}** (seen at runtime by anyone, crawler included: ${s.screensSeen.done})`,
     `- Touch points tested: **${s.touchpoints.done}/${s.touchpoints.total}** (a shared component's control counts once)`,
     `- Journeys completed: **${s.journeys.done}/${s.journeys.total}**`,
     `- Risky sequences (hazards) tried: **${s.hazards.done}/${s.hazards.total}**`,
     `- Cause → effect checks done: **${s.effects.done}/${s.effects.total}** (${s.causes.done}/${s.causes.total} state-changing actions followed by a look at something that shows the change; ${s.effectPlaces.done}/${s.effectPlaces.total} places that show state looked at after a change). All action × place combinations: ${s.effectPairs.toLocaleString('en')}.`,
     `- Screen variants seen: **${s.variants.done}/${s.variants.total}**`,
+    ...(s.probes.total ? [`- Things to try on single controls, from the code behind them: **${s.probes.done}/${s.probes.total}**`] : []),
+    ...(s.combos.total ? [`- Value combinations (all pairs per form): **${s.combos.done}/${s.combos.total}**`] : []),
     ...(s.roles.length ? [`- Counted per role (${s.roles.join(', ')}): **${s.matrix.done}/${s.matrix.total}**`] : []), ''];
   const open = cmp.sequences.filter((q) => q.status !== 'done');
-  if (open.length) L.push('## Sequences still to walk', '', ...cut(open, (q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}`), '');
+  if (open.length) L.push('## Sequences still to walk', '', ...cut(open, (q) => `- [${q.kind}${q.priority ? ', ' + q.priority : ''}] **${q.name}** — ${q.done}/${q.total} steps${q.why ? `. Why: ${q.why}` : ''}${q.needs ? ` Needs: ${q.needs}.` : ''}`), '');
   const oc = cmp.causes.filter((c) => !c.done);
   if (oc.length) L.push('## Actions that change something nobody has then looked at', '', ...cut(oc, (c) => `- ${c.touch} on ${c.on} changes \`${c.state}\`; then look at ${c.readers.slice(0, 3).join(' or ')}${c.readers.length > 3 ? ` (or ${c.readers.length - 3} others)` : ''}`), '');
   const perRole = [...[...cmp.screens, ...cmp.components].flatMap((x) => x.touchpoints.map((t) => ({ name: `${t.name} on ${x.name}`, roles: t.roles, doneRoles: t.doneRoles }))), ...cmp.sequences.map((q) => ({ name: q.name, roles: q.roles, doneRoles: q.doneRoles }))]
     .filter((x) => x.roles[0] !== '' && x.doneRoles.length && x.doneRoles.length < x.roles.length);
   if (perRole.length) L.push('## Done for some roles but not all', '', ...cut(perRole, (x) => `- ${x.name}: still to do as **${x.roles.filter((r) => !x.doneRoles.includes(r)).join(', ')}**`), '');
+  const openP = cmp.probes.filter((p) => !p.seen);
+  if (openP.length) L.push('## Things to try that nobody has ticked', '', ...cut(openP, (p) => `- **${p.touch}** on ${p.on}${p.dialog ? ` (${p.dialog})` : ''}: ${p.try}${p.expect ? `. Expect: ${p.expect}` : ''}${p.why ? ` _(${p.why})_` : ''}`), '');
+  const openC = cmp.combos.filter((c) => !c.seen);
+  if (openC.length) L.push('## Combinations nobody has ticked', '', ...cut(openC, (c) => `- ${c.dialog || c.on}: ${c.values.map((v) => `${v.name} = ${v.value}`).join(', ')}`), '');
   const unseenV = cmp.variants.filter((v) => !v.seen);
   if (unseenV.length) L.push('## Screen variants nobody has ticked', '', ...cut(unseenV, (v) => `- ${v.screenName}: ${v.variant}`), '');
   const never = cmp.screens.filter((x) => !x.seen);

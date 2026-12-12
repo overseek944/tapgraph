@@ -1,0 +1,15 @@
+import { open, els, text } from './lib.mjs';
+const { p, close, errs } = await open({ demo: false });
+await p.getByRole('button', { name: 'Close' }).click().catch(() => {});
+const exp = async () => { await p.evaluate(() => window.__navigate('/settings/experimental')); await p.waitForTimeout(1500); };
+const gen = async () => { await p.evaluate(() => window.__navigate('/settings')); await p.waitForTimeout(2000); };
+const toggle = async () => { await p.getByText('Currency support', { exact: true }).click(); await p.waitForTimeout(1200); };
+const shown = async () => { const t = await text(p); const l = t.split('\n'); const i = l.findIndex((x) => /^Default currency$/.test(x.trim())); return i < 0 ? '(setting not shown)' : l[i + 1]; };
+await exp(); await toggle(); await gen();
+await p.getByText('Default currency', { exact: true }).locator('xpath=following::button[1]').click(); await p.waitForTimeout(500);
+const opts = (await els(p)).filter((x) => /USD|Dollar/i.test(x)); console.log('options:', opts.slice(0, 3).join(' ; '));
+await p.getByText(/USD/).first().click(); await p.waitForTimeout(1200);
+console.log('1. currency set to:', await shown());
+await exp(); await toggle(); console.log('2. flag off'); await gen(); console.log('   general shows:', await shown());
+await exp(); await toggle(); console.log('3. flag on again'); await gen(); console.log('   general shows:', await shown());
+await close();

@@ -1,0 +1,12 @@
+import { open, els, text } from './lib.mjs';
+const { p, close, errs } = await open({ demo: false });
+await p.getByRole('button', { name: 'Close' }).click().catch(() => {});
+await p.getByRole('button', { name: 'Add account' }).click(); await p.waitForTimeout(600);
+const dlg = p.locator('[role=dialog]');
+await dlg.getByLabel('Name:').fill('Twice'); await dlg.getByLabel('Balance:').fill('10');
+const btn = dlg.getByRole('button', { name: 'Create' }); const b = await btn.boundingBox();
+await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2).catch(() => {});
+await p.waitForTimeout(3000);
+console.log('sidebar accounts named Twice:', await p.getByRole('link', { name: /^Twice/ }).count(), '| dialogs open:', await p.locator('[role=dialog]').count(), '| errors', errs);
+console.log((await els(p, /link\|/)).join(' ; '));
+await close();

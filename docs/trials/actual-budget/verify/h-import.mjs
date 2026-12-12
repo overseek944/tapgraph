@@ -1,0 +1,24 @@
+import { open, els, text } from './lib.mjs';
+const { p, close, errs } = await open({ demo: true });
+await p.getByRole('button', { name: 'Close' }).click().catch(() => {});
+await p.getByRole('link', { name: /Ally Savings/ }).click(); await p.waitForTimeout(2000);
+console.log((await els(p, /button\|/)).filter((x) => /Import|Add New|Filter/.test(x)).join(' ; '));
+const [fc] = await Promise.all([p.waitForEvent('filechooser', { timeout: 15000 }), p.getByRole('button', { name: 'Import' }).click()]);
+await fc.setFiles('<run-dir>/verify/import.csv');
+await p.waitForTimeout(2500);
+const dlg = p.locator('[role=dialog]');
+console.log('dialog:', (await text(p, '[role=dialog]')).replace(/\n/g, ' | ').slice(0, 700));
+await p.screenshot({ path: 'import-dialog.png' });
+await dlg.getByText('Merge with existing transactions').click(); await p.waitForTimeout(500);
+const btn = dlg.getByRole('button', { name: /Import \d+ transactions/ });
+console.log('import button:', await btn.count(), await btn.first().innerText().catch(() => ''));
+// two clicks as fast as the page can take them
+const box = await btn.first().boundingBox();
+if (process.env.SINGLE) await btn.first().click(); else { await btn.first().scrollIntoViewIfNeeded(); const b2 = await btn.first().boundingBox(); await p.mouse.click(b2.x + b2.width / 2, b2.y + b2.height / 2); await p.mouse.click(b2.x + b2.width / 2, b2.y + b2.height / 2).catch(() => {}); } console.log('dialogs after:', await p.locator('[role=dialog]').count());
+await p.waitForTimeout(6000);
+await p.getByPlaceholder(/Search/).first().fill('Dbl Test'); await p.waitForTimeout(1500);
+const t = await text(p);
+console.log('rows named Dbl Test One/Two/Three:', ['One', 'Two', 'Three'].map((n) => (t.match(new RegExp('Dbl Test ' + n, 'g')) || []).length));
+await p.screenshot({ path: 'import-after.png' });
+console.log('errors', errs);
+await close();

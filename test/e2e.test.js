@@ -179,6 +179,25 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await panel.locator('[data-return-saved]').nth(1).click();          // step 2 of their path: Add to cart, then Cart
     await page.getByRole('button', { name: 'Apply coupon' }).waitFor({ timeout: 15000 });
     assert.equal(await page.locator('table tr').count(), 1);
+
+    // Things to try on one control, written from the code behind it. Only the tester can tick them.
+    await panel.getByText('Type save10 in lower case').waitFor({ timeout: 10000 });
+    assert.match(await panel.locator('#main').innerText(), /0\/3 things to try/);
+    await panel.locator('.probe', { hasText: 'Type save10 in lower case' }).locator('button').click();
+    await panel.locator('.probe.seen', { hasText: 'Type save10 in lower case' }).waitFor({ timeout: 5000 });
+    assert.match(await panel.locator('#main').innerText(), /1\/3 things to try/);
+    // A form whose controls have options: every pair of values, in the fewest rows (3 x 2 = 6 here).
+    await page.bringToFront();
+    await page.getByRole('button', { name: 'Checkout' }).click();
+    await page.waitForTimeout(600);
+    if (await page.getByLabel('Email').count()) { await page.getByLabel('Email').fill('qa@example.com'); await page.getByLabel('Password').fill('x'); await page.locator('#signin button').click(); }
+    await page.getByRole('button', { name: 'Place order' }).waitFor({ timeout: 8000 });
+    await panel.getByText(/Combinations to try · Checkout · 6 of 6 left/i).waitFor({ timeout: 10000 });
+    const co = await panel.locator('#main').innerText();
+    assert.match(co, /Press it twice quickly/);                        // Place order has no in-flight guard, says the model
+    assert.match(co, /Standard\s+off|Standard\s+on/);
+    await panel.locator('table.combo button').first().click();
+    await panel.getByText(/Combinations to try · Checkout · 5 of 6 left/i).waitFor({ timeout: 5000 });
   } finally { server.close(); if (context) await context.close(); }
 });
 

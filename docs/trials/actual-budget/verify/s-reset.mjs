@@ -1,0 +1,22 @@
+import { openServer, els, text } from './lib-server.mjs';
+const { p, c, close, reqs, errs, dialogs } = await openServer();
+await p.getByRole('button', { name: /Create new file|Start budgeting/ }).first().click(); await p.waitForURL(/budget/, { timeout: 60000 }); await p.waitForTimeout(7000);
+await p.getByRole('button', { name: 'Close' }).click().catch(() => {});
+await p.evaluate(() => window.__navigate('/settings/advanced')); await p.waitForTimeout(2500);
+console.log('at', p.url(), '| buttons:', (await els(p, /button\|/)).filter((x) => /Reset|sync|Repair|advanced/i.test(x)).join(' ; '));
+const hasBefore = await p.getByRole('button', { name: /Reset sync/i }).count();
+let blocked = 0; reqs.length = 0;
+await c.route(/\/sync\//, (r) => { const u = r.request().url(); if (/upload-user-file/.test(u)) { blocked++; return r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ status: 'error', reason: 'internal-error' }) }); } return r.continue(); });
+await p.getByRole('button', { name: /Reset sync/i }).first().click(); await p.waitForTimeout(1000);
+if (await p.locator('[role=dialog]').count()) { console.log('confirm dialog:', (await text(p, '[role=dialog]')).replace(/\n/g, ' | ').slice(0, 200)); await p.locator('[role=dialog]').getByRole('button', { name: /Reset sync/i }).click(); }
+await p.waitForTimeout(6000);
+console.log('requests:', reqs.join(' ; '));
+console.log('uploads blocked:', blocked, '| alerts shown:', JSON.stringify(dialogs));
+const hasAfter = await p.getByRole('button', { name: /Reset sync/i }).count();
+console.log('Reset sync button before:', hasBefore, 'after:', hasAfter);
+await p.screenshot({ path: 's-reset-after.png', fullPage: false });
+console.log('titlebar:', (await els(p, /button\|/)).filter((x) => /sync|server|Server|Sync|Register|Offline/i.test(x)).join(' ; '));
+await c.unroute(/\/sync\//);
+await p.reload(); await p.waitForTimeout(7000);
+console.log('after reload at', p.url(), '|', (await els(p, /button\|/)).filter((x) => /sync|server|Server|Sync|Register|Offline|Reset/i.test(x)).join(' ; '));
+await close();

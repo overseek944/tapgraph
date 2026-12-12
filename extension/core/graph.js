@@ -32,6 +32,8 @@ export function buildGraph(traces, config = {}) {
     walks: /** @type {any[]} */ ([]),
     /** screen variants a tester ticked as seen: {screen, variant, source, role} */
     variantsSeen: /** @type {any[]} */ ([]),
+    /** probes and combinations a tester ticked as tried: {id, source, role} */
+    checks: /** @type {any[]} */ ([]),
     /**
      * The same walks at full granularity (screen + visible context). Charters are planned here,
      * because "click Cart (2)" is only possible where the header really shows a non-empty cart.
@@ -153,6 +155,8 @@ export function buildGraph(traces, config = {}) {
         pend.errors.push(ev.message);
       } else if (ev.t === 'dialog' && pend) {
         pend.dialogs.push(ev.message);
+      } else if (ev.t === 'check') {
+        if (ev.id && !g.checks.some((c) => c.id === ev.id && c.role === role && c.source === source)) g.checks.push({ id: ev.id, source, role });
       } else if (ev.t === 'variant') {
         if (!g.variantsSeen.some((v) => v.screen === ev.screen && v.variant === ev.variant && v.role === role && v.source === source)) g.variantsSeen.push({ screen: ev.screen, variant: ev.variant, source, role });
       } else if (ev.t === 'reset') {

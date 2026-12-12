@@ -38,7 +38,13 @@ It is a **prior**, not evidence. Nothing in it counts as seen or tested until a 
           "does": "POST /api/cart/coupon; attaches the coupon to the first line",
           "writes": ["cart.coupon"],
           "goesTo": null,            // screen id when it navigates
-          "condition": "cart has items and no coupon"
+          "condition": "cart has items and no coupon",
+          "options": null,           // values of a select / checkbox / radio group: ["Standard", "Express"]; drives combinations
+          "repeat": null,            // set (with the code reason) when nothing blocks a second press while the first runs
+          "probes": [                // things worth trying on this one control, from the code behind it
+            { "try": "Apply a code that does not exist", "expect": "a message; nothing at all is a gap",
+              "why": "a wrong code only re-renders the cart (app.js:82)" }
+          ]
         }
       ]
     }
@@ -60,6 +66,7 @@ It is a **prior**, not evidence. Nothing in it counts as seen or tested until a 
 
   "hazards": [
     { "id": "stale-coupon", "name": "Coupon outlives the item it was applied to", "risk": "high",   // high | medium | low
+      "needs": null,                 // what a tester must have before starting: "two signed-in users", "narrow window"
       "why": "removeLine() nulls coupon.lineId instead of clearing the coupon (cart.ts:22); the cart render dereferences it (Cart.tsx:40).",
       "source": ["src/store/cart.ts:22", "src/pages/Cart.tsx:40"],
       "watch": "The cart must show the new item and a total. A blank or stale page is the bug.",
@@ -84,10 +91,14 @@ From the model, TapGraph derives the full list of scenarios a tester can complet
 | Touch point | touch point of a screen or of a shared component (a component's control counts once, not once per screen) | the model |
 | Cause → effect check | each action that `writes` state X, followed once by a look at another place that `reads` X; and each such place, looked at once after a change | **mechanically**, from `writes`/`reads` |
 | Screen variant | entry in a screen's `variants` | the model; ticked by the tester in the side panel |
+| Thing to try | entry in a touch point's `probes`, plus "press it twice quickly" where `repeat` is set | the setup agent, from the code behind that control; ticked by the tester |
+| Combination | row of an all-pairs set over the `options` of the controls in one form (one screen, component or dialog) | **mechanically**, from `options`; ticked by the tester |
 | Journey | entry in `journeys` | the setup agent |
 | Risky sequence | entry in `hazards` | the setup agent |
 
 **Roles.** When a screen lists `roles`, every scenario that starts on it is owed once per role. The tester states their role in the side panel (the crawler with `--role`); `tapgraph gaps` and the panel show both the plain count and the per-role count, and list what is "done for some roles but not all".
+
+**Combinations.** "All permutations and combinations" of a form with six switches is 64 submissions, of ten switches 1,024. Almost all defects that depend on values depend on one value or on two values together, so TapGraph lists the all-pairs set: every value of every control at least once with every value of every other control (about 8 rows for six switches). A form with one optioned control gets each value once. The rows cannot be recognised from a recording, because field values are never recorded; the tester sets the form like a row, submits, and ticks it.
 
 **Why cause → effect is not "every action × every place".** On a real product that product is tens of thousands of pairs (35,180 on Actual Budget) and nobody would finish it. The list uses the "each choice" rule from combinatorial testing: every cause at least once, every place that shows an effect at least once (2,422 on the same product). The full pair count is printed next to it as a number, so the reduction is visible.
 

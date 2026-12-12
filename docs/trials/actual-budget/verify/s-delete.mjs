@@ -1,0 +1,21 @@
+import { openServer, els, text } from './lib-server.mjs';
+const { p, c, close, reqs, errs } = await openServer();
+if (await p.getByRole('button', { name: 'Start budgeting' }).count()) { await p.getByRole('button', { name: 'Start budgeting' }).click(); await p.waitForURL(/budget/, { timeout: 60000 }); await p.waitForTimeout(6000); await p.goto('http://127.0.0.1:5007/'); await p.waitForTimeout(4000); }
+console.log('files before:', (await text(p)).split('\n').filter((l) => /My Finances|download|Local|Syncing/.test(l)).join(' | '));
+let blocked = 0;
+await c.route(/\/sync\/delete-user-file/, (r) => { blocked++; r.abort('connectionrefused'); });
+await p.getByRole('button', { name: 'Menu' }).first().click(); await p.waitForTimeout(400);
+console.log('menu:', (await els(p)).slice(-6).join(' ; '));
+await p.getByRole('button', { name: /^Delete/ }).first().click(); await p.waitForTimeout(800);
+console.log('dialog:', (await text(p, '[role=dialog]')).replace(/\n/g, ' | ').slice(0, 400));
+await p.locator('[role=dialog]').getByRole('button', { name: /Delete file from all devices/i }).click();
+await p.waitForTimeout(3000);
+const after = await text(p);
+console.log('server delete requests blocked:', blocked);
+console.log('dialog still open:', await p.locator('[role=dialog]').count(), '| any error text on screen:', /fail|error|could not|unable/i.test(after));
+console.log('screen right after:', after.split('\n').slice(0, 8).join(' | '));
+await p.screenshot({ path: 's-delete-after.png' });
+await c.unroute(/\/sync\/delete-user-file/);
+await p.getByRole('button', { name: 'Refresh' }).click().catch(() => {}); await p.waitForTimeout(3000);
+console.log('after Refresh:', (await text(p)).split('\n').slice(0, 8).join(' | '));
+await close();

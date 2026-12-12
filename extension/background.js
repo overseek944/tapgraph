@@ -100,9 +100,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     if (msg.type === 'export') return respond(await exportTrace());
     if (msg.type === 'clear') return respond(await clearAll());
     // ---- journal: notes, and returning to an earlier point by replaying the tester's own steps ----
-    if ((msg.type === 'mark' || msg.type === 'variant') && session) {
+    if ((msg.type === 'mark' || msg.type === 'variant' || msg.type === 'check') && session) {
       const ts = Date.now();
-      const ev = msg.type === 'mark' ? { t: 'mark', label: String(msg.label).slice(0, 200), ts } : { t: 'variant', screen: msg.screen, variant: msg.variant, ts };
+      const ev = msg.type === 'mark' ? { t: 'mark', label: String(msg.label).slice(0, 200), ts } : msg.type === 'check' ? { t: 'check', id: String(msg.id).slice(0, 400), ts } : { t: 'variant', screen: msg.screen, variant: msg.variant, ts };
       await loadCache(session);
       await addEvent(session, `ev:${session.id}:${pad(ts, 14)}:${pad(9999999, 7)}`, ev);
       forward(session, ev);

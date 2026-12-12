@@ -14,7 +14,7 @@
 import { stateOf, requestSig, DEFAULT_CONFIG } from './fingerprint.js';
 import { buildGraph } from './graph.js';
 import { analyze } from './coverage.js';
-import { indexModel, progressIn, stepMatches, affectedBy, effectPlan, effectCoverage } from './expected.js';
+import { indexModel, progressIn, stepMatches, affectedBy, effectPlan, effectCoverage, manualPlan, inDialog } from './expected.js';
 
 /** Precompute what does not change during a session. */
 export function prepare(map, model) {
@@ -22,6 +22,7 @@ export function prepare(map, model) {
   const idx = indexModel(model || { version: 1, screens: [] });
   return {
     plan: effectPlan(idx),
+    manual: manualPlan(idx),
     map: map || null,
     cfg: { ...DEFAULT_CONFIG, ...(map?.config || {}) },
     tested: new Set(a?.testedTransitions || []),
@@ -35,6 +36,20 @@ export function prepare(map, model) {
 
 /** a screen the page gives no name to is shown as a URL; when the code model knows exactly one screen there, its name reads better */
 const nice = (label, modelScreens) => (/^[/#]/.test(label) && modelScreens.length === 1 && modelScreens[0].name ? label.replace(/^\S+/, modelScreens[0].name) : label);
+
+/** forms in front of the tester whose controls have options: the all-pairs rows, grouped by form */
+function combosHere(ctx, modelScreens, st, ticked) {
+  const ids = new Set(modelScreens.map((s) => s.id));
+  const groups = new Map();
+  for (const c of ctx.manual.combos) {
+    if (!c.owner.screens.some((id) => ids.has(id))) continue;
+    if (c.dialog ? !inDialog(st, { dialog: c.dialog }) : !!st.dialog) continue;
+    const k = c.owner.id + '\u0001' + (c.dialog || '');
+    const g = groups.get(k) || groups.set(k, { form: c.dialog || c.owner.name, factors: c.values.map((v) => v.name), rows: [] }).get(k);
+    g.rows.push({ id: c.id, values: c.values.map((v) => v.value), seen: ticked.has(c.id) });
+  }
+  return [...groups.values()];
+}
 
 function lastSnapshot(trace) {
   for (let i = trace.events.length - 1; i >= 0; i--) {
@@ -60,6 +75,8 @@ export function advise(ctx, trace) {
   const modelScreens = idx.screensForRoute(st.route);
   const minePairs = new Set(walk.slice(1).map((id, i) => walk[i] + '>' + id));
 
+  // probes and combinations the tester (or a teammate, in the map) already ticked
+  const ticked = new Set([...(trace.events || []).filter((e) => e.t === 'check').map((e) => e.id), ...(map?.checks || []).filter((c) => c.source !== 'crawler').map((c) => c.id)]);
   const touchpoints = st.actions.filter((a) => !a.external).map((a) => {
     const known = mapOut.filter((t) => t.key === a.key);
     const doneNow = Object.values(sg.transitions).some((t) => t.from === st.id && t.key === a.key);
@@ -74,6 +91,8 @@ export function advise(ctx, trace) {
       does: code?.does, writes: code?.writes,
       // what else this may change: other screens that show the state it writes
       affects: hit ? affectedBy(idx, hit.owner.id, code) : [],
+      // things worth trying on this one control, from the code behind it; the tester ticks them
+      probes: hit ? ctx.manual.probes.filter((p) => p.tp === code).map((p) => ({ id: p.id, try: p.try, expect: p.expect, why: p.why, seen: ticked.has(p.id) })) : [],
       match: { any: a.key.includes('|*'), role: a.role, name: snap.elements.find((e) => e.i === a.elIndex)?.name || '', struct: snap.elements.find((e) => e.i === a.elIndex)?.struct || '' },
     };
   });
@@ -87,7 +106,7 @@ export function advise(ctx, trace) {
     const nextScreen = next ? idx.byId.get(next.screen) : null;
     const here = !!next && modelScreens.some((s) => s.id === next.screen);
     return {
-      id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch,
+      id: seq.id, kind: seq.kind, name: seq.name || seq.id, priority: seq.priority || seq.risk || 'normal', why: seq.why, watch: seq.watch, needs: seq.needs,
       total: seq.steps.length, done, status: done >= seq.steps.length ? 'done' : done ? 'in-progress' : 'open',
       next: next ? { screen: nextScreen?.name || next.screen, touch: next.touch || null, here } : null,
     };
@@ -130,6 +149,8 @@ export function advise(ctx, trace) {
       // variants of this screen from the code model; the tester ticks the one in front of them
       variants: modelScreens.flatMap((s) => (s.variants || []).map((v) => ({ screen: s.id, variant: v, seen: (trace.events || []).some((e) => e.t === 'variant' && e.screen === s.id && e.variant === v) || !!(map?.variantsSeen || []).some((x) => x.screen === s.id && x.variant === v && x.source !== 'crawl') }))),
       roles: [...new Set(modelScreens.flatMap((s) => s.roles || []))],
+      // value combinations (all pairs) for the forms on this screen or in this dialog
+      combos: combosHere(ctx, modelScreens, st, ticked),
     },
     touchpoints,
     counts: {

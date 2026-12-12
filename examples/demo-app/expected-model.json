@@ -1,494 +1,564 @@
 {
- "version": 1,
- "app": {
-  "name": "Tiny Shop",
-  "repo": "examples/demo-app",
-  "framework": [
-   "vanilla JS, hash router"
+  "version": 1,
+  "app": {
+    "name": "Tiny Shop",
+    "repo": "examples/demo-app",
+    "framework": [
+      "vanilla JS, hash router"
+    ],
+    "generatedBy": "agent following agent/SETUP.md on 2026-12-11 (2 source files, 150 lines)"
+  },
+  "state": [
+    {
+      "id": "cart.lines",
+      "where": "memory: state.cart.lines (public/app.js)",
+      "note": "lost on reload"
+    },
+    {
+      "id": "cart.coupon",
+      "where": "memory: state.cart.coupon {code, lineId}",
+      "note": "points at one cart line by id"
+    },
+    {
+      "id": "user",
+      "where": "memory: state.user",
+      "note": "sign-in is client-side only"
+    },
+    {
+      "id": "next",
+      "where": "memory: state.next",
+      "note": "where to go after sign-in; set by checkout guard, cleared only on successful sign-in"
+    },
+    {
+      "id": "orders",
+      "where": "memory: state.orders",
+      "note": "not cleared on sign out"
+    }
   ],
-  "generatedBy": "agent following agent/SETUP.md on 2026-12-11 (2 source files, 150 lines)"
- },
- "state": [
-  {
-   "id": "cart.lines",
-   "where": "memory: state.cart.lines (public/app.js)",
-   "note": "lost on reload"
-  },
-  {
-   "id": "cart.coupon",
-   "where": "memory: state.cart.coupon {code, lineId}",
-   "note": "points at one cart line by id"
-  },
-  {
-   "id": "user",
-   "where": "memory: state.user",
-   "note": "sign-in is client-side only"
-  },
-  {
-   "id": "next",
-   "where": "memory: state.next",
-   "note": "where to go after sign-in; set by checkout guard, cleared only on successful sign-in"
-  },
-  {
-   "id": "orders",
-   "where": "memory: state.orders",
-   "note": "not cleared on sign out"
-  }
- ],
- "screens": [
-  {
-   "id": "products",
-   "name": "Products",
-   "route": "/",
-   "source": [
-    "public/app.js:26"
-   ],
-   "reads": [
-    "cart.lines",
-    "user"
-   ],
-   "touchpoints": [
+  "screens": [
     {
-     "name": "Product name link",
-     "pattern": "any of \\d+",
-     "kind": "link",
-     "does": "opens the product page",
-     "goesTo": "product"
+      "id": "products",
+      "name": "Products",
+      "route": "/",
+      "source": [
+        "public/app.js:26"
+      ],
+      "reads": [
+        "cart.lines",
+        "user"
+      ],
+      "touchpoints": [
+        {
+          "name": "Product name link",
+          "pattern": "any of \\d+",
+          "kind": "link",
+          "does": "opens the product page",
+          "goesTo": "product"
+        },
+        {
+          "name": "Add to cart",
+          "kind": "button",
+          "does": "adds the product to the cart or increases its quantity; no request",
+          "writes": [
+            "cart.lines"
+          ]
+        }
+      ],
+      "roles": [
+        "guest",
+        "customer"
+      ]
     },
     {
-     "name": "Add to cart",
-     "kind": "button",
-     "does": "adds the product to the cart or increases its quantity; no request",
-     "writes": [
-      "cart.lines"
-     ]
+      "id": "product",
+      "name": "Product page",
+      "route": "#/product/:id",
+      "source": [
+        "public/app.js:29"
+      ],
+      "touchpoints": [
+        {
+          "name": "Add to cart",
+          "kind": "button",
+          "does": "adds this product to the cart",
+          "writes": [
+            "cart.lines"
+          ]
+        },
+        {
+          "name": "Back to products",
+          "kind": "link",
+          "goesTo": "products"
+        }
+      ],
+      "roles": [
+        "guest",
+        "customer"
+      ]
     },
     {
-     "name": "Cart",
-     "kind": "link",
-     "does": "opens the cart",
-     "goesTo": "cart"
+      "id": "cart",
+      "name": "Cart",
+      "route": "#/cart",
+      "source": [
+        "public/app.js:33"
+      ],
+      "reads": [
+        "cart.lines",
+        "cart.coupon"
+      ],
+      "variants": [
+        "empty",
+        "with items",
+        "with coupon applied"
+      ],
+      "touchpoints": [
+        {
+          "name": "Add one",
+          "kind": "button",
+          "does": "quantity +1",
+          "writes": [
+            "cart.lines"
+          ],
+          "condition": "cart has items"
+        },
+        {
+          "name": "Remove",
+          "kind": "button",
+          "does": "removes the line; if the coupon pointed at it, the coupon is detached but kept",
+          "writes": [
+            "cart.lines",
+            "cart.coupon"
+          ],
+          "condition": "cart has items"
+        },
+        {
+          "name": "Coupon code",
+          "kind": "input",
+          "does": "nothing until Apply coupon is pressed",
+          "probes": [
+            {
+              "try": "Type save10 in lower case and apply",
+              "expect": "The coupon is accepted",
+              "why": "the submit handler upper-cases the code before comparing (app.js, coupon branch)"
+            },
+            {
+              "try": "Apply a code that does not exist",
+              "expect": "A message that the code is not valid. Nothing happening at all is a gap worth reporting",
+              "why": "a wrong code only re-renders the cart, with no message (app.js, coupon branch)"
+            }
+          ]
+        },
+        {
+          "name": "Apply coupon",
+          "kind": "button",
+          "does": "code SAVE10 attaches a 10% coupon to the FIRST line; any other code is ignored silently",
+          "writes": [
+            "cart.coupon"
+          ],
+          "condition": "cart has items, no coupon"
+        },
+        {
+          "name": "Remove coupon",
+          "kind": "button",
+          "writes": [
+            "cart.coupon"
+          ],
+          "condition": "coupon applied"
+        },
+        {
+          "name": "Checkout",
+          "kind": "button",
+          "does": "goes to checkout; if signed out, remembers checkout as return target and goes to sign-in",
+          "writes": [
+            "next"
+          ],
+          "goesTo": "checkout",
+          "condition": "cart has items"
+        },
+        {
+          "name": "Continue shopping",
+          "kind": "link",
+          "goesTo": "products",
+          "condition": "cart empty"
+        }
+      ],
+      "roles": [
+        "guest",
+        "customer"
+      ]
     },
     {
-     "name": "Orders",
-     "kind": "link",
-     "does": "opens the order list",
-     "goesTo": "orders"
+      "id": "signin",
+      "name": "Sign in",
+      "route": "#/signin",
+      "source": [
+        "public/app.js:53"
+      ],
+      "reads": [
+        "next"
+      ],
+      "touchpoints": [
+        {
+          "name": "Sign in",
+          "kind": "button",
+          "does": "sets the user, then goes to the remembered return target or Products",
+          "writes": [
+            "user",
+            "next"
+          ]
+        }
+      ],
+      "roles": [
+        "guest"
+      ]
     },
     {
-     "name": "Sign in",
-     "kind": "button",
-     "does": "opens sign-in; does NOT clear the remembered return target",
-     "goesTo": "signin"
+      "id": "checkout",
+      "name": "Checkout",
+      "route": "#/checkout",
+      "source": [
+        "public/app.js:47"
+      ],
+      "guards": [
+        "signed in, else redirect to sign-in"
+      ],
+      "reads": [
+        "user",
+        "cart.lines"
+      ],
+      "touchpoints": [
+        {
+          "name": "Place order",
+          "kind": "button",
+          "does": "POST /api/orders with the cart lines; on success empties the cart and shows confirmation; on failure does nothing visible",
+          "writes": [
+            "orders",
+            "cart.lines",
+            "cart.coupon"
+          ],
+          "goesTo": "confirmation",
+          "repeat": "the handler awaits the request with no in-flight guard, and the cart is emptied only after the answer (app.js, order branch)"
+        },
+        {
+          "name": "Delivery",
+          "kind": "select",
+          "does": "sent with the order as `delivery`",
+          "options": [
+            "Standard",
+            "Express",
+            "Pickup"
+          ]
+        },
+        {
+          "name": "Gift wrap",
+          "kind": "checkbox",
+          "does": "sent with the order as `gift`",
+          "options": [
+            "off",
+            "on"
+          ]
+        },
+        {
+          "name": "Full name",
+          "kind": "input",
+          "does": "sent with the order as `name`"
+        },
+        {
+          "name": "Address",
+          "kind": "input",
+          "does": "required by the form; not sent to the server"
+        }
+      ],
+      "roles": [
+        "customer"
+      ]
     },
     {
-     "name": "Sign out",
-     "kind": "button",
-     "does": "clears the user only; cart and orders stay",
-     "writes": [
-      "user"
-     ],
-     "condition": "signed in"
+      "id": "confirmation",
+      "name": "Order confirmation",
+      "route": "#/confirmation",
+      "source": [
+        "public/app.js:56"
+      ],
+      "touchpoints": [
+        {
+          "name": "View orders",
+          "kind": "link",
+          "goesTo": "orders"
+        }
+      ],
+      "roles": [
+        "customer"
+      ]
+    },
+    {
+      "id": "orders",
+      "name": "Orders",
+      "route": "#/orders",
+      "source": [
+        "public/app.js:57"
+      ],
+      "reads": [
+        "orders"
+      ],
+      "touchpoints": [
+        {
+          "name": "Continue shopping",
+          "kind": "link",
+          "goesTo": "products"
+        }
+      ],
+      "roles": [
+        "guest",
+        "customer"
+      ],
+      "variants": [
+        "no orders",
+        "with orders"
+      ]
     }
-   ],
-   "roles": [
-    "guest",
-    "customer"
-   ]
-  },
-  {
-   "id": "product",
-   "name": "Product page",
-   "route": "#/product/:id",
-   "source": [
-    "public/app.js:29"
-   ],
-   "touchpoints": [
+  ],
+  "journeys": [
     {
-     "name": "Add to cart",
-     "kind": "button",
-     "does": "adds this product to the cart",
-     "writes": [
-      "cart.lines"
-     ]
+      "id": "buy-one",
+      "name": "Buy one item",
+      "priority": "critical",
+      "steps": [
+        {
+          "screen": "products",
+          "touch": "Add to cart"
+        },
+        {
+          "screen": "products",
+          "touch": "Cart"
+        },
+        {
+          "screen": "cart",
+          "touch": "Checkout"
+        },
+        {
+          "screen": "signin",
+          "touch": "Sign in"
+        },
+        {
+          "screen": "checkout",
+          "touch": "Place order"
+        },
+        {
+          "screen": "confirmation",
+          "touch": "View orders"
+        }
+      ]
     },
     {
-     "name": "Back to products",
-     "kind": "link",
-     "goesTo": "products"
+      "id": "buy-with-coupon",
+      "name": "Buy with a coupon",
+      "priority": "high",
+      "steps": [
+        {
+          "screen": "product",
+          "touch": "Add to cart"
+        },
+        {
+          "screen": "cart",
+          "touch": "Apply coupon"
+        },
+        {
+          "screen": "cart",
+          "touch": "Checkout"
+        },
+        {
+          "screen": "checkout",
+          "touch": "Place order"
+        }
+      ]
+    },
+    {
+      "id": "edit-cart",
+      "name": "Change your mind in the cart",
+      "priority": "normal",
+      "steps": [
+        {
+          "screen": "products",
+          "touch": "Add to cart"
+        },
+        {
+          "screen": "cart",
+          "touch": "Add one"
+        },
+        {
+          "screen": "cart",
+          "touch": "Remove"
+        },
+        {
+          "screen": "cart",
+          "touch": "Continue shopping"
+        }
+      ]
     }
-   ],
-   "roles": [
-    "guest",
-    "customer"
-   ]
-  },
-  {
-   "id": "cart",
-   "name": "Cart",
-   "route": "#/cart",
-   "source": [
-    "public/app.js:33"
-   ],
-   "reads": [
-    "cart.lines",
-    "cart.coupon"
-   ],
-   "variants": [
-    "empty",
-    "with items",
-    "with coupon applied"
-   ],
-   "touchpoints": [
+  ],
+  "hazards": [
     {
-     "name": "Add one",
-     "kind": "button",
-     "does": "quantity +1",
-     "writes": [
-      "cart.lines"
-     ],
-     "condition": "cart has items"
+      "id": "stale-coupon",
+      "name": "Coupon outlives the item it was applied to",
+      "risk": "high",
+      "why": "removeLine() sets coupon.lineId = null instead of clearing the coupon (app.js:22). The cart renderer then looks the line up by that id and reads .price on the result (app.js:40). Any non-empty cart rendered after that will throw.",
+      "source": [
+        "public/app.js:22",
+        "public/app.js:40"
+      ],
+      "watch": "After the last step the Cart screen must show the new item and a total. A blank or stale page is the bug.",
+      "steps": [
+        {
+          "screen": "cart",
+          "touch": "Apply coupon"
+        },
+        {
+          "screen": "cart",
+          "touch": "Remove"
+        },
+        {
+          "screen": "cart",
+          "touch": "Continue shopping"
+        },
+        {
+          "screen": "products",
+          "touch": "Add to cart"
+        },
+        {
+          "screen": "products",
+          "touch": "Cart"
+        }
+      ]
     },
     {
-     "name": "Remove",
-     "kind": "button",
-     "does": "removes the line; if the coupon pointed at it, the coupon is detached but kept",
-     "writes": [
-      "cart.lines",
-      "cart.coupon"
-     ],
-     "condition": "cart has items"
+      "id": "back-after-order",
+      "name": "Back button after placing an order",
+      "risk": "high",
+      "why": "The checkout route only checks sign-in, not that the cart has items (app.js:47). Place order empties the cart, so returning with Back shows a live form for an empty cart; the server answers 400 and the handler swallows it (app.js:90).",
+      "source": [
+        "public/app.js:47",
+        "public/app.js:90"
+      ],
+      "watch": "Pressing Place order the second time must be impossible or must explain itself. Silence is the bug.",
+      "steps": [
+        {
+          "screen": "checkout",
+          "touch": "Place order"
+        },
+        {
+          "screen": "checkout"
+        },
+        {
+          "screen": "checkout",
+          "touch": "Place order"
+        }
+      ]
     },
     {
-     "name": "Apply coupon",
-     "kind": "button",
-     "does": "code SAVE10 attaches a 10% coupon to the FIRST line; any other code is ignored silently",
-     "writes": [
-      "cart.coupon"
-     ],
-     "condition": "cart has items, no coupon"
+      "id": "sticky-return-target",
+      "name": "Sign-in remembers an abandoned checkout",
+      "risk": "medium",
+      "why": "The checkout guard stores state.next = '#/checkout' (app.js:48) and only a successful sign-in clears it (app.js:85). Leaving the sign-in page and signing in later from the header still jumps to checkout.",
+      "source": [
+        "public/app.js:48",
+        "public/app.js:85"
+      ],
+      "watch": "After the last step you should be on Products. Landing on Checkout is the bug.",
+      "steps": [
+        {
+          "screen": "cart",
+          "touch": "Checkout"
+        },
+        {
+          "screen": "signin",
+          "touch": "Products"
+        },
+        {
+          "screen": "products",
+          "touch": "Sign in"
+        },
+        {
+          "screen": "signin",
+          "touch": "Sign in"
+        }
+      ]
     },
     {
-     "name": "Remove coupon",
-     "kind": "button",
-     "writes": [
-      "cart.coupon"
-     ],
-     "condition": "coupon applied"
-    },
-    {
-     "name": "Checkout",
-     "kind": "button",
-     "does": "goes to checkout; if signed out, remembers checkout as return target and goes to sign-in",
-     "writes": [
-      "next"
-     ],
-     "goesTo": "checkout",
-     "condition": "cart has items"
-    },
-    {
-     "name": "Continue shopping",
-     "kind": "link",
-     "goesTo": "products",
-     "condition": "cart empty"
+      "id": "orders-after-sign-out",
+      "name": "Previous user's orders after sign out",
+      "risk": "medium",
+      "why": "Sign out only clears state.user (app.js:75); state.orders and the cart are kept, and the Orders screen has no sign-in guard (app.js:57).",
+      "source": [
+        "public/app.js:57",
+        "public/app.js:75"
+      ],
+      "watch": "After signing out, Orders must not list the previous user's orders.",
+      "steps": [
+        {
+          "screen": "checkout",
+          "touch": "Place order"
+        },
+        {
+          "screen": "confirmation",
+          "touch": "Sign out"
+        },
+        {
+          "screen": "products",
+          "touch": "Orders"
+        }
+      ],
+      "needs": "an order placed while signed in"
     }
-   ],
-   "roles": [
-    "guest",
-    "customer"
-   ]
-  },
-  {
-   "id": "signin",
-   "name": "Sign in",
-   "route": "#/signin",
-   "source": [
-    "public/app.js:53"
-   ],
-   "reads": [
-    "next"
-   ],
-   "touchpoints": [
+  ],
+  "components": [
     {
-     "name": "Sign in",
-     "kind": "button",
-     "does": "sets the user, then goes to the remembered return target or Products",
-     "writes": [
-      "user",
-      "next"
-     ]
+      "id": "top-bar",
+      "name": "Top bar",
+      "usedBy": "all",
+      "source": [
+        "public/app.js (chrome)"
+      ],
+      "reads": [
+        "user",
+        "cart.lines"
+      ],
+      "touchpoints": [
+        {
+          "name": "Products",
+          "kind": "link",
+          "does": "opens the product list",
+          "goesTo": "products"
+        },
+        {
+          "name": "Cart",
+          "kind": "link",
+          "does": "opens the cart",
+          "goesTo": "cart"
+        },
+        {
+          "name": "Orders",
+          "kind": "link",
+          "does": "opens the order list",
+          "goesTo": "orders"
+        },
+        {
+          "name": "Sign in",
+          "kind": "button",
+          "does": "opens sign-in; does NOT clear the remembered return target",
+          "goesTo": "signin"
+        },
+        {
+          "name": "Sign out",
+          "kind": "button",
+          "does": "clears the user only; cart and orders stay",
+          "writes": [
+            "user"
+          ],
+          "condition": "signed in"
+        }
+      ]
     }
-   ],
-   "roles": [
-    "guest"
-   ]
-  },
-  {
-   "id": "checkout",
-   "name": "Checkout",
-   "route": "#/checkout",
-   "source": [
-    "public/app.js:47"
-   ],
-   "guards": [
-    "signed in, else redirect to sign-in"
-   ],
-   "reads": [
-    "user",
-    "cart.lines"
-   ],
-   "touchpoints": [
-    {
-     "name": "Place order",
-     "kind": "button",
-     "does": "POST /api/orders with the cart lines; on success empties the cart and shows confirmation; on failure does nothing visible",
-     "writes": [
-      "orders",
-      "cart.lines",
-      "cart.coupon"
-     ],
-     "goesTo": "confirmation"
-    }
-   ],
-   "roles": [
-    "customer"
-   ]
-  },
-  {
-   "id": "confirmation",
-   "name": "Order confirmation",
-   "route": "#/confirmation",
-   "source": [
-    "public/app.js:56"
-   ],
-   "touchpoints": [
-    {
-     "name": "View orders",
-     "kind": "link",
-     "goesTo": "orders"
-    }
-   ],
-   "roles": [
-    "customer"
-   ]
-  },
-  {
-   "id": "orders",
-   "name": "Orders",
-   "route": "#/orders",
-   "source": [
-    "public/app.js:57"
-   ],
-   "reads": [
-    "orders"
-   ],
-   "touchpoints": [
-    {
-     "name": "Continue shopping",
-     "kind": "link",
-     "goesTo": "products"
-    }
-   ],
-   "roles": [
-    "guest",
-    "customer"
-   ],
-   "variants": [
-    "no orders",
-    "with orders"
-   ]
-  }
- ],
- "journeys": [
-  {
-   "id": "buy-one",
-   "name": "Buy one item",
-   "priority": "critical",
-   "steps": [
-    {
-     "screen": "products",
-     "touch": "Add to cart"
-    },
-    {
-     "screen": "products",
-     "touch": "Cart"
-    },
-    {
-     "screen": "cart",
-     "touch": "Checkout"
-    },
-    {
-     "screen": "signin",
-     "touch": "Sign in"
-    },
-    {
-     "screen": "checkout",
-     "touch": "Place order"
-    },
-    {
-     "screen": "confirmation",
-     "touch": "View orders"
-    }
-   ]
-  },
-  {
-   "id": "buy-with-coupon",
-   "name": "Buy with a coupon",
-   "priority": "high",
-   "steps": [
-    {
-     "screen": "product",
-     "touch": "Add to cart"
-    },
-    {
-     "screen": "cart",
-     "touch": "Apply coupon"
-    },
-    {
-     "screen": "cart",
-     "touch": "Checkout"
-    },
-    {
-     "screen": "checkout",
-     "touch": "Place order"
-    }
-   ]
-  },
-  {
-   "id": "edit-cart",
-   "name": "Change your mind in the cart",
-   "priority": "normal",
-   "steps": [
-    {
-     "screen": "products",
-     "touch": "Add to cart"
-    },
-    {
-     "screen": "cart",
-     "touch": "Add one"
-    },
-    {
-     "screen": "cart",
-     "touch": "Remove"
-    },
-    {
-     "screen": "cart",
-     "touch": "Continue shopping"
-    }
-   ]
-  }
- ],
- "hazards": [
-  {
-   "id": "stale-coupon",
-   "name": "Coupon outlives the item it was applied to",
-   "risk": "high",
-   "why": "removeLine() sets coupon.lineId = null instead of clearing the coupon (app.js:22). The cart renderer then looks the line up by that id and reads .price on the result (app.js:40). Any non-empty cart rendered after that will throw.",
-   "source": [
-    "public/app.js:22",
-    "public/app.js:40"
-   ],
-   "watch": "After the last step the Cart screen must show the new item and a total. A blank or stale page is the bug.",
-   "steps": [
-    {
-     "screen": "cart",
-     "touch": "Apply coupon"
-    },
-    {
-     "screen": "cart",
-     "touch": "Remove"
-    },
-    {
-     "screen": "cart",
-     "touch": "Continue shopping"
-    },
-    {
-     "screen": "products",
-     "touch": "Add to cart"
-    },
-    {
-     "screen": "products",
-     "touch": "Cart"
-    }
-   ]
-  },
-  {
-   "id": "back-after-order",
-   "name": "Back button after placing an order",
-   "risk": "high",
-   "why": "The checkout route only checks sign-in, not that the cart has items (app.js:47). Place order empties the cart, so returning with Back shows a live form for an empty cart; the server answers 400 and the handler swallows it (app.js:90).",
-   "source": [
-    "public/app.js:47",
-    "public/app.js:90"
-   ],
-   "watch": "Pressing Place order the second time must be impossible or must explain itself. Silence is the bug.",
-   "steps": [
-    {
-     "screen": "checkout",
-     "touch": "Place order"
-    },
-    {
-     "screen": "checkout"
-    },
-    {
-     "screen": "checkout",
-     "touch": "Place order"
-    }
-   ]
-  },
-  {
-   "id": "sticky-return-target",
-   "name": "Sign-in remembers an abandoned checkout",
-   "risk": "medium",
-   "why": "The checkout guard stores state.next = '#/checkout' (app.js:48) and only a successful sign-in clears it (app.js:85). Leaving the sign-in page and signing in later from the header still jumps to checkout.",
-   "source": [
-    "public/app.js:48",
-    "public/app.js:85"
-   ],
-   "watch": "After the last step you should be on Products. Landing on Checkout is the bug.",
-   "steps": [
-    {
-     "screen": "cart",
-     "touch": "Checkout"
-    },
-    {
-     "screen": "signin",
-     "touch": "Products"
-    },
-    {
-     "screen": "products",
-     "touch": "Sign in"
-    },
-    {
-     "screen": "signin",
-     "touch": "Sign in"
-    }
-   ]
-  },
-  {
-   "id": "orders-after-sign-out",
-   "name": "Previous user's orders after sign out",
-   "risk": "medium",
-   "why": "Sign out only clears state.user (app.js:75); state.orders and the cart are kept, and the Orders screen has no sign-in guard (app.js:57).",
-   "source": [
-    "public/app.js:57",
-    "public/app.js:75"
-   ],
-   "watch": "After signing out, Orders must not list the previous user's orders.",
-   "steps": [
-    {
-     "screen": "checkout",
-     "touch": "Place order"
-    },
-    {
-     "screen": "confirmation",
-     "touch": "Sign out"
-    },
-    {
-     "screen": "products",
-     "touch": "Orders"
-    }
-   ]
-  }
- ]
+  ]
 }

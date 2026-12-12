@@ -445,3 +445,46 @@ test('code model on a real-shaped app: one click ticks one control, ".+" is not 
   assert.equal(st['amount-then-switch'], 'in-progress');
   assert.equal(st['arrive-first'], 'open', 'standing on a screen does not start a sequence');
 });
+
+test('probes and all-pairs combinations: generated from the model, ticked by the tester, counted as scenarios', async () => {
+  const { allPairs, manualPlan, indexModel, compareExpected, validateModel } = await import('../src/core/expected.js');
+  const { prepare, advise } = await import('../src/core/live.js');
+  // all pairs: six on/off switches are 64 combinations; every pair of values must appear in far fewer rows
+  const six = Array.from({ length: 6 }, (_, i) => ({ name: 'f' + i, values: ['on', 'off'] }));
+  const rows = allPairs(six);
+  assert.ok(rows.length <= 10, `expected about 6-8 rows, got ${rows.length}`);
+  for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) for (const a of ['on', 'off']) for (const b of ['on', 'off']) assert.ok(rows.some((r) => r[i] === a && r[j] === b), `pair f${i}=${a}, f${j}=${b} is covered`);
+  assert.deepEqual(allPairs([{ name: 'only', values: ['a', 'b', 'c'] }]), [['a'], ['b'], ['c']], 'one control: each value once');
+  const mixed = allPairs([{ name: 'x', values: ['1', '2', '3'] }, { name: 'y', values: ['a', 'b'] }]);
+  assert.equal(mixed.length, 6);
+
+  const m = { version: 1, screens: [{ id: 'checkout', name: 'Checkout', route: '/checkout', touchpoints: [
+    { name: 'Place order', repeat: 'no in-flight guard (app.js:89)' },
+    { name: 'Coupon code', probes: [{ try: 'Apply an unknown code', expect: 'a message', why: 'app.js:82' }] },
+    { name: 'Delivery', options: ['Standard', 'Express', 'Pickup'] }, { name: 'Gift wrap', options: ['off', 'on'] },
+  ] }], hazards: [{ id: 'h', why: 'w', needs: 'two users', steps: [{ screen: 'checkout', touch: 'Place order' }] }] };
+  assert.deepEqual(validateModel(m), []);
+  assert.match(validateModel({ version: 1, screens: [{ id: 'a', route: '/a', touchpoints: [{ name: 'x', options: ['one'] }] }] }).join(), /options must be a list of at least two/);
+  const plan = manualPlan(indexModel(m));
+  assert.equal(plan.probes.length, 2);
+  assert.match(plan.probes.find((p) => p.tp.name === 'Place order').try, /twice/);
+  assert.equal(plan.combos.length, 6);                                     // 3 x 2, every pair once
+
+  const S = snap('/checkout', ['Place order', 'Coupon code', 'Delivery', 'Gift wrap']);
+  const t = trace('m', 'manual', [{ t: 'snapshot', snap: S }, { t: 'check', id: plan.probes[0].id }, { t: 'check', id: plan.combos[0].id }]);
+  const cmp = compareExpected([buildGraph([t])], m);
+  assert.deepEqual([cmp.summary.probes, cmp.summary.combos], [{ total: 2, done: 1 }, { total: 6, done: 1 }]);
+  assert.equal(cmp.summary.scenarios.total, 4 + 1 + 2 + 6);                // touch points + hazard + probes + combos
+  assert.equal(cmp.summary.scenarios.done, 2);
+  const crawl = compareExpected([buildGraph([trace('c', 'crawler', [{ t: 'snapshot', snap: S }, { t: 'check', id: plan.probes[1].id }])])], m);
+  assert.equal(crawl.summary.probes.done, 0, 'only a person can tick');
+
+  const a = advise(prepare(null, m), t);
+  const po = a.touchpoints.find((x) => x.label === 'Place order');
+  assert.equal(po.probes.length, 1);
+  assert.equal(po.probes[0].seen, plan.probes[0].tp.name === 'Place order');
+  assert.equal(a.screen.combos.length, 1);
+  assert.deepEqual(a.screen.combos[0].factors, ['Delivery', 'Gift wrap']);
+  assert.equal(a.screen.combos[0].rows.filter((r) => r.seen).length, 1);
+  assert.equal(a.sequences.find((q) => q.id === 'h').needs, 'two users');
+});

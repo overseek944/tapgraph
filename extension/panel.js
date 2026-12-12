@@ -33,8 +33,18 @@ async function loadStore() {
   $('loaded').textContent = `${m} · ${c}`;
 }
 
+/** one thing worth trying on a control, from the code behind it; the tester ticks it */
+const probeLine = (p) => `<span class="does probe${p.seen ? ' seen' : ''}"><button type="button" class="chip${p.seen ? ' on' : ''}" data-check="${esc(p.id)}"${p.seen ? ' disabled' : ''}>${p.seen ? '✓ tried' : 'Tried it'}</button> <strong>Try:</strong> ${esc(p.try)}${p.expect ? `. <em>Expect:</em> ${esc(p.expect)}` : ''}${p.why ? ` <span class="muted">(${esc(p.why)})</span>` : ''}</span>`;
+
+function comboSection(groups) {
+  return groups.map((g) => {
+    const left = g.rows.filter((r) => !r.seen).length;
+    return `<section><h2>Combinations to try · ${esc(g.form)} · ${left} of ${g.rows.length} left</h2><p class="muted">${g.factors.length > 1 ? 'Every value of each control together with every value of each other control, in the fewest rows.' : 'Each value once.'} Set the form like one row, submit or apply it, then tick the row.</p><table class="combo"><thead><tr>${g.factors.map((f) => `<th>${esc(f)}</th>`).join('')}<th></th></tr></thead><tbody>${g.rows.map((r) => `<tr class="${r.seen ? 'seen' : ''}">${r.values.map((v) => `<td>${esc(v)}</td>`).join('')}<td><button type="button" class="chip${r.seen ? ' on' : ''}" data-check="${esc(r.id)}"${r.seen ? ' disabled' : ''}>${r.seen ? '✓' : 'Tried'}</button></td></tr>`).join('')}</tbody></table></section>`;
+  }).join('');
+}
+
 function touchList(items) {
-  return `<ul>${items.map((t) => `<li>${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}</li>`).join('')}</ul>`;
+  return `<ul>${items.map((t) => `<li>${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}${(t.probes || []).map(probeLine).join('')}</li>`).join('')}</ul>`;
 }
 
 function render(a, session) {
@@ -61,14 +71,16 @@ function render(a, session) {
 
   const active = a.sequences.filter((q) => q.status === 'in-progress');
   const startable = a.sequences.filter((q) => q.status === 'open' && q.next && q.next.here).slice(0, 4);
-  const seqCard = (q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : q.kind === 'effect' ? 'CHECK THE EFFECT' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.done}/${q.total}</span><div class="bar"><i style="width:${Math.round(q.done / q.total * 100)}%"></i></div>${q.kind === 'effect' ? `<p>Next: open <strong>${esc(q.next.screen)}</strong> and check it shows the change</p>` : q.next ? `<p>Next: ${q.next.touch ? `press <strong>${esc(q.next.touch)}</strong> on ${esc(q.next.screen)}` : `get to <strong>${esc(q.next.screen)}</strong> (for example with browser Back)`}</p>` : ''}${q.why ? `<span class="does">Why: ${esc(q.why)}</span>` : ''}${q.watch ? `<span class="does">Watch for: ${esc(q.watch)}</span>` : ''}</li>`;
+  const seqCard = (q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind === 'hazard' ? 'RISKY SEQUENCE' : q.kind === 'effect' ? 'CHECK THE EFFECT' : 'JOURNEY'}</span><strong>${esc(q.name)}</strong> <span class="muted">${q.done}/${q.total}</span><div class="bar"><i style="width:${Math.round(q.done / q.total * 100)}%"></i></div>${q.kind === 'effect' ? `<p>Next: open <strong>${esc(q.next.screen)}</strong> and check it shows the change</p>` : q.next ? `<p>Next: ${q.next.touch ? `press <strong>${esc(q.next.touch)}</strong> on ${esc(q.next.screen)}` : `get to <strong>${esc(q.next.screen)}</strong> (for example with browser Back)`}</p>` : ''}${q.why ? `<span class="does">Why: ${esc(q.why)}</span>` : ''}${q.watch ? `<span class="does">Watch for: ${esc(q.watch)}</span>` : ''}${q.needs ? `<span class="does also">Needs: ${esc(q.needs)}</span>` : ''}</li>`;
   if (active.length) H.push(`<section class="seq"><h2>You are in the middle of</h2><ul>${active.slice(0, 6).map(seqCard).join('')}</ul>${active.length > 6 ? `<details><summary class="muted">${active.length - 6} more</summary><ul>${active.slice(6).map(seqCard).join('')}</ul></details>` : ''}</section>`);
   if (startable.length) H.push(`<section><h2>You could start from here</h2><ul>${startable.map(seqCard).join('')}</ul></section>`);
 
   // page-body touch points first; the site menu is on every screen and can wait
-  const todo = a.touchpoints.filter((t) => t.status === 'new' || t.status === 'crawled' || t.seq).sort((x, y) => (x.region === 'main' ? 0 : 1) - (y.region === 'main' ? 0 : 1));
+  const todo = a.touchpoints.filter((t) => t.status === 'new' || t.status === 'crawled' || t.seq || (t.probes || []).some((p) => !p.seen)).sort((x, y) => (x.region === 'main' ? 0 : 1) - (y.region === 'main' ? 0 : 1));
   const rest = a.touchpoints.filter((t) => !todo.includes(t));
   H.push(`<section><div class="row"><h2 class="grow">On this screen · ${todo.length} to try</h2><button id="marks" type="button">${showMarks ? 'Hide' : 'Show'} on page</button></div>${todo.length ? touchList(todo) : '<p class="muted">Every touch point here has been tested, including right after your last action.</p>'}${rest.length ? `<details><summary class="muted">${rest.length} already covered</summary>${touchList(rest)}</details>` : ''}</section>`);
+
+  if (a.screen.combos && a.screen.combos.length) H.push(comboSection(a.screen.combos));
 
   const rows = tl.steps.map((s, i) => ({ s, i }));
   const shown = showAllSteps ? rows : rows.slice(-8);
@@ -89,7 +101,7 @@ function render(a, session) {
     const cmp = compareExpected([...(store.map ? [store.map] : []), ...g], store.model);
     const open = cmp.sequences.filter((q) => q.status !== 'done');
     const never = cmp.screens.filter((s) => !s.seen);
-    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
+    H.push(`<section><h2>Whole app, from the code</h2><p><strong>${cmp.summary.scenarios.done}/${cmp.summary.scenarios.total} scenarios covered</strong></p><div class="bar"><i style="width:${Math.round(cmp.summary.scenarios.done / (cmp.summary.scenarios.total || 1) * 100)}%;background:var(--good)"></i></div><p class="muted">${cmp.summary.roles.length ? `per role (${esc(cmp.summary.roles.join(', '))}): ${cmp.summary.matrix.done}/${cmp.summary.matrix.total} · ` : ''}${cmp.summary.variants.done}/${cmp.summary.variants.total} screen variants · ${cmp.summary.probes.total ? `${cmp.summary.probes.done}/${cmp.summary.probes.total} things to try · ` : ''}${cmp.summary.combos.total ? `${cmp.summary.combos.done}/${cmp.summary.combos.total} combinations · ` : ''}${cmp.summary.effects.done}/${cmp.summary.effects.total} cause→effect checks · ${cmp.summary.screens.done}/${cmp.summary.screens.total} screens tested · ${cmp.summary.touchpoints.done}/${cmp.summary.touchpoints.total} touch points · ${cmp.summary.hazards.done}/${cmp.summary.hazards.total} risky sequences · ${cmp.summary.journeys.done}/${cmp.summary.journeys.total} journeys</p>${open.length ? `<details><summary class="muted">${open.length} sequences still open</summary><ul>${open.map((q) => `<li><span class="pill ${q.kind === 'hazard' ? 'hz' : q.kind === 'effect' ? 'seq' : 'jr'}">${q.kind}</span>${esc(q.name)} <span class="muted">${q.done}/${q.total}</span></li>`).join('')}</ul></details>` : ''}${never.length ? `<details><summary class="muted">${never.length} screens nobody has reached</summary><ul>${never.map((s) => `<li>${esc(s.name)} <span class="muted">${esc(s.route)}</span></li>`).join('')}</ul></details>` : ''}</section>`);
   }
   $('main').innerHTML = H.join('');
   mark();
@@ -191,6 +203,7 @@ $('main').addEventListener('click', (e) => {
   if (e.target.dataset.return) returnTo(Number(e.target.dataset.return), tl);
   if (e.target.dataset.returnSaved) returnTo(Number(e.target.dataset.returnSaved), saved.tl);
   if (e.target.id === 'close-saved') { saved = null; render(lastAdvice, store.session); }
+  if (e.target.dataset.check) send({ type: 'check', id: e.target.dataset.check }).then(refreshSoon);
   if (e.target.dataset.variant) send({ type: 'variant', screen: e.target.dataset.screen, variant: e.target.dataset.variant }).then(refreshSoon);
   if (e.target.id === 'add-note') { const v = $('note').value.trim(); if (v) send({ type: 'mark', label: v }).then(refreshSoon); }
   if (e.target.id === 'replay-go' && replay && replay.go) replay.go();
