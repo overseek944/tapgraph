@@ -13,6 +13,7 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
   "query": "ignore",              // "ignore" | "keys" | "full": how much of ?query is part of the route
   "chrome": ["div\\.sidebar"],     // regexes on element structure: always site chrome (menus, top bar), whatever the markup says
   "floatSigs": null,              // null: learn controls that come and go on the same address (banners, mode toggles, open menus)
+  "dataDialogs": null,            // null: learn dialogs whose title is data (same controls, three or more titles) and treat each kind as one dialog; [] switches it off
                                   // and keep them out of a screen's identity. []: do not. ["button|Take the tour"]: exactly these.
   "numbersAreData": true,         // a control whose whole name is a figure (a table cell, a page number) is data: one touch point
                                   // per kind and never a new state
@@ -35,6 +36,7 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
 |---|---|---|
 | Hundreds of states that look the same | data rows not collapsing, or volatile text in names | first run `tapgraph report graph.json`: it says what was learned as site menu and as "come and go". Then lower `collapseThreshold`, add `collapse`, add `ignore` |
 | Two different states of a screen were merged | a control that tells them apart was learned as "come and go" | set `floatSigs` to the list you want (or `[]`) |
+| Different dialogs with the same buttons were merged | three or more of them share every control, so their titles were taken for data | set `dataDialogs` to `[]` |
 | Many "does not always lead to the same place" findings that are obviously fine | states merged too coarsely | `"granularity": "full"`, or `"query": "keys"` if views differ by query string |
 | Timestamps, counters, usernames create new states | volatile element names | `ignore` them |
 | Crawler stuck at login or a form | default input values rejected | add `inputs` |

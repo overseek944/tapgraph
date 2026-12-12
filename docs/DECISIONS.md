@@ -140,3 +140,6 @@ On the real product one crawler session is 300 to 500 presses, so the recorded r
 ### 2026-12-12 — With addresses to open, the crawler shares its budget
 A real app is never "finished" from its start page, so "open the model's addresses when there is nothing left to try" meant they were opened after the budget was gone: looked at, never used. With `--model` or `--deep-links` every address now gets a share of the presses (at least 8).
 
+### 2026-12-12 — A dialog under three titles is one dialog
+The phone layout of the trial product opens a sheet per category, titled with the category. Dialog identity included the title, so one sheet became forty states (67 dialog states in one crawl). Titles are now treated as data when the same controls on the same address appear under three or more titles; that kind of dialog is one state. Two confirm dialogs with the same two buttons stay apart (two titles, not three). The cost is real: three different confirmations with identical buttons on one address become one state at screen level; `dataDialogs: []` switches the rule off.
+

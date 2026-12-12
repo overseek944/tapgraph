@@ -10,7 +10,7 @@
  * the next action, i.e. the state the UI settled into. If no snapshot arrives,
  * the action was a self-loop.
  */
-import { DEFAULT_CONFIG, stateOf, requestSig, hash, learnChrome, learnFloating } from './fingerprint.js';
+import { DEFAULT_CONFIG, stateOf, requestSig, hash, learnChrome, learnFloating, learnDataDialogs } from './fingerprint.js';
 
 /** @param {any[]} traces @param {any} [config] */
 export function buildGraph(traces, config = {}) {
@@ -21,13 +21,15 @@ export function buildGraph(traces, config = {}) {
     for (const t of traces) for (const e of t.events || []) { if (e.t === 'snapshot') snaps.push(e.snap); else if (e.t === 'action' && e.before) snaps.push(e.before); }
     cfg.chromeSigs = learnChrome(snaps, cfg);
     if (!cfg.floatSigs) cfg.floatSigs = learnFloating(snaps, cfg, cfg.chromeSigs);
+    if (!cfg.dataDialogs) cfg.dataDialogs = learnDataDialogs(snaps, cfg);
   }
+  if (!cfg.dataDialogs) cfg.dataDialogs = [];
   if (!cfg.floatSigs) cfg.floatSigs = [];
   const g = {
     version: 1,
     generatedAt: new Date().toISOString(),
     baseUrl: traces.find((t) => t.baseUrl)?.baseUrl || '',
-    config: { ...cfg, chromeSigs: [...cfg.chromeSigs], floatSigs: [...cfg.floatSigs] },
+    config: { ...cfg, chromeSigs: [...cfg.chromeSigs], floatSigs: [...cfg.floatSigs], dataDialogs: [...cfg.dataDialogs] },
     entries: /** @type {string[]} */ ([]),
     states: /** @type {Record<string, any>} */ ({}),
     transitions: /** @type {Record<string, any>} */ ({}),

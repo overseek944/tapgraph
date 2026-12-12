@@ -34,6 +34,7 @@ export function summaryText(g, a) {
     // what the builder decided is not part of a screen's identity; wrong guesses are fixed in tapgraph.config.json
     ...((g.config?.chromeSigs || []).length ? [`  site menu    ${g.config.chromeSigs.length} controls seen on most addresses are kept as context, not as part of each screen`] : []),
     ...((g.config?.floatSigs || []).length ? [`  come and go  ${g.config.floatSigs.map((k) => k.split('|').slice(1).join('|') || k).slice(0, 8).join(', ')}${g.config.floatSigs.length > 8 ? `, +${g.config.floatSigs.length - 8}` : ''} (same address with and without them: context too)`] : []),
+    ...((g.config?.dataDialogs || []).length ? [`  dialogs      ${g.config.dataDialogs.length} kind${g.config.dataDialogs.length === 1 ? '' : 's'} of dialog titled with data (same controls under three or more titles) ${g.config.dataDialogs.length === 1 ? 'is' : 'are each'} one dialog`] : []),
     '',
     `Findings (${a.findings.length})`,
     ...a.findings.map((f) => `  [${f.severity}] ${f.title}\n      ${f.detail}` +

@@ -35,7 +35,7 @@ Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
 ```bash
 npm install
-npm test          # 42 tests, including a real-browser run of the side panel on the demo shop
+npm test          # 43 tests, including a real-browser run of the side panel on the demo shop
 npm run demo      # crawls the demo shop, records a happy-path test, builds map + charters + report
 ```
 
@@ -107,7 +107,7 @@ The recorder stores element roles and names, URLs, and request method + path. It
 
 ## Status
 
-v0.7, working prototype. Everything above runs and is covered by 42 tests on the bundled demo app, 7 of them in a real browser.
+v0.7, working prototype. Everything above runs and is covered by 43 tests on the bundled demo app, 7 of them in a real browser.
 
 It has been run on a real product it does not control, [Actual Budget](https://github.com/actualbudget/actual) (2.5 lakh lines), three times over:
 

@@ -13,7 +13,7 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
 
   tapgraph crawl <url> [-o traces/crawl.json] [--max-actions 150] [--no-pairs] [--no-back] [--headed]
                  [--storage-state state.json] [--setup setup.mjs] [--reset-url URL] [--role admin]
-                 [--model expected-model.json] [--deep-links /a,/b]
+                 [--model expected-model.json] [--deep-links /a,/b] [--width 390]
       Explore the running app in a real browser and write a trace. Start signed in with a saved
       login (--storage-state), a login script (--setup), and a clean backend per session (--reset-url).
       With --model, addresses the code knows are opened directly once clicking around finds nothing new.
@@ -91,7 +91,7 @@ try {
     const deepLinks = [...(flags['deep-links'] ? String(flags['deep-links']).split(',').map((x) => x.trim()) : []), ...fromModel];
     const { explore } = await import('../src/crawler/explore.js');
     const trace = await explore({
-      url: pos[0], maxActions: Number(flags['max-actions'] || 150), pairs: flags.pairs !== false, back: flags.back !== false, deepLinks,
+      url: pos[0], maxActions: Number(flags['max-actions'] || 150), pairs: flags.pairs !== false, back: flags.back !== false, deepLinks, width: flags.width ? Number(flags.width) : undefined,
       headless: !flags.headed, config, inputs: config.inputs || {}, deny: config.deny, log: (s) => console.error(s),
       storageState: flags['storage-state'] || config.storageState, setup: flags.setup || config.setup, resetUrl: flags['reset-url'] || config.resetUrl, role: flags.role,
     });

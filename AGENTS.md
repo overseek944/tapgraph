@@ -15,7 +15,7 @@ Read this first, whether you are a person or an AI agent. `CLAUDE.md` points her
 
 ```bash
 npm install
-npm test                 # 42 tests; the browser ones need Chrome/Chromium (they skip if none)
+npm test                 # 43 tests; the browser ones need Chrome/Chromium (they skip if none)
 npm run demo             # full pipeline on the demo shop, ~2.5 min, writes examples/demo-app/out/
 npm run demo:app         # just the demo shop on http://localhost:4173
 npm run sync:extension   # REQUIRED after editing src/agent/page-agent.js or anything in src/core

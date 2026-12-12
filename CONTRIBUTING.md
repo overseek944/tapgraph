@@ -7,7 +7,7 @@ Thanks for looking. TapGraph is a co-pilot for manual QA; read the [README](READ
 ```bash
 git clone <this repo> && cd tapgraph
 npm install
-npm test            # 42 tests; browser tests need Chrome or `npx playwright-core install chromium`
+npm test            # 43 tests; browser tests need Chrome or `npx playwright-core install chromium`
 npm run demo        # full pipeline on the bundled demo shop (about 2.5 minutes)
 ```
 

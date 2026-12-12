@@ -810,3 +810,17 @@ test('an address that shows only the site menu is reported: the page did not loa
   assert.equal(blank.length, 1);
   assert.match(blank[0].title, /Nothing but the site menu at \/reports\/stuck/);
 });
+
+test('a dialog titled with data is one dialog; two confirm dialogs with the same buttons stay two', async () => {
+  const { buildGraph } = await import('../src/core/graph.js');
+  const el = (role, name, i) => ({ i, role, name, region: 'main', struct: 'div>' + role });
+  const page = { t: 'snapshot', snap: { url: 'http://x/budget', title: 'Budget', elements: [el('button', 'Add', 0)] } };
+  const sheet = (title) => ({ t: 'snapshot', snap: { url: 'http://x/budget', title: 'Budget', dialog: title, elements: [el('button', 'Rename', 0), el('button', 'Hide', 1), el('button', 'Delete', 2)] } });
+  const confirm = (title) => ({ t: 'snapshot', snap: { url: 'http://x/budget', title: 'Budget', dialog: title, elements: [el('button', 'Cancel', 0), el('button', 'OK', 1)] } });
+  const events = [page, ...['Food', 'Rent', 'Bills', 'Fun', 'Savings'].map(sheet), confirm('Delete the group?'), confirm('Reset the month?')];
+  const g = buildGraph([{ source: 'crawler', baseUrl: 'http://x', events }]);
+  const dialogs = Object.values(g.states).filter((s) => s.dialog);
+  assert.equal(dialogs.length, 3, 'one category sheet and two confirm dialogs: ' + dialogs.map((s) => s.label).join(' | '));
+  assert.equal(g.config.dataDialogs.length, 1);
+});
+

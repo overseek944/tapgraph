@@ -19,7 +19,7 @@ Without the owner, the most valuable next tasks:
 **Before the repository is made public**: read "Open questions for the owner" in `docs/ROADMAP.md`. One item there is not optional.
 
 ```bash
-npm install && npm test        # 42 tests; must be green before you change anything
+npm install && npm test        # 43 tests; must be green before you change anything
 ```
 
 Read `AGENTS.md` for the rules.

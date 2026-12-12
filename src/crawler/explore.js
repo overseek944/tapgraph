@@ -37,7 +37,7 @@ const defaultValue = (el, inputs) => {
 
 /**
  * @param {{url:string, maxActions?:number, pairs?:boolean, back?:boolean, headless?:boolean, config?:any,
- *          deny?:string, settleMs?:number, deepLinks?:string[], replay?:string[], browser?:any, storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
+ *          deny?:string, settleMs?:number, deepLinks?:string[], replay?:string[], browser?:any, width?:number, storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
  */
 export async function explore(opts) {
   const { url, maxActions = 150, pairs = true, back = true, headless = true, inputs = {}, log = () => {} } = opts;
@@ -105,7 +105,8 @@ export async function explore(opts) {
   async function reset(start = url) {
     curStart = start;
     if (context) await context.close();
-    context = await browser.newContext(opts.storageState ? { storageState: opts.storageState } : {});
+    // a narrow window is another product in many apps: `width` lets a crawl cover the phone layout
+    context = await browser.newContext({ ...(opts.storageState ? { storageState: opts.storageState } : {}), ...(opts.width ? { viewport: { width: opts.width, height: opts.width < 700 ? 850 : 800 } } : {}) });
     // Server-side state would make recipes unrepeatable; ask the backend to reset before each session.
     if (opts.resetUrl) await context.request.post(opts.resetUrl).catch((e) => log('  reset request failed: ' + e.message));
     await context.addInitScript({ path: AGENT_PATH });

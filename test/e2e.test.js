@@ -47,6 +47,9 @@ test('crawler: explores the demo shop and reaches screens behind actions', opts,
     const tiny = await explore({ url, maxActions: 2, pairs: false, deepLinks: ['#/confirmation', '#/orders'] });
     const seen = new Set(Object.values(buildGraph([tiny]).states).map((s) => s.route));
     assert.ok(seen.has('#/confirmation') && seen.has('#/orders'), 'deep links were opened: ' + [...seen].join(', '));
+    // a narrow window is recorded as such, so layouts can be told apart
+    const phone = await explore({ url, maxActions: 2, pairs: false, width: 390 });
+    assert.ok(phone.events.filter((e) => e.t === 'snapshot').every((e) => e.snap.vw === 390), 'snapshots carry the window width');
     // and with a real budget they are not left for the end: each address gets a share of the presses
     const shared = await explore({ url, maxActions: 40, pairs: false, deepLinks: ['#/orders', '#/cart'] });
     const sg = buildGraph([shared]);

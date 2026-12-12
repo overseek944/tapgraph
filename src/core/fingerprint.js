@@ -106,6 +106,21 @@ export function learnChrome(snapshots, cfg = DEFAULT_CONFIG) {
  * states if it is part of a screen's identity, so they are kept as context, like site chrome.
  * @param {any[]} snapshots @param {string[]} chrome sigs already known as chrome @returns {string[]}
  */
+/**
+ * Dialogs whose title is data: the same controls on the same address under three or more different titles.
+ * Two confirm dialogs that happen to share their buttons stay two dialogs.
+ * @param {any[]} snapshots @returns {string[]} body ids
+ */
+export function learnDataDialogs(snapshots, cfg = DEFAULT_CONFIG) {
+  const titles = new Map();
+  for (const snap of snapshots) {
+    if (!snap.dialog) continue;
+    const b = /** @type {any} */ (stateOf(snap, { ...cfg, dataDialogs: [] })).bodyId;
+    (titles.get(b) || titles.set(b, new Set()).get(b)).add(snap.dialog);
+  }
+  return [...titles].filter(([, t]) => t.size >= 3).map(([b]) => b).sort();
+}
+
 export function learnFloating(snapshots, cfg = DEFAULT_CONFIG, chrome = []) {
   const known = new Set(chrome);
   const perRoute = new Map(); // route -> { n, seen: Map<sig, count> }
@@ -210,8 +225,12 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   for (const a of actions.values()) if (a.key.includes('|#@') && a.count > 1) a.label = `${a.label} (any of ${a.count})`;
   const main = [...keys].sort();
   const ctx = [...ctxKeys].sort();
-  const screenId = 's_' + hash([route, snap.dialog || '', ...main].join('\n'));
-  const fullId = 's_' + hash([route, snap.dialog || '', ...main, '--', ...ctx].join('\n'));
+  // A dialog is told apart by its title, unless the title is data: the same sheet opened for "Food", "Rent" and
+  // forty other categories is one dialog (learned from the traces: same controls, three or more titles).
+  const bodyId = 'b_' + hash([route, ...main].join('\n'));
+  const title = snap.dialog && (cfg.dataDialogs || []).includes(bodyId) ? '*' : snap.dialog || '';
+  const screenId = 's_' + hash([route, title, ...main].join('\n'));
+  const fullId = 's_' + hash([route, title, ...main, '--', ...ctx].join('\n'));
   const full = cfg.granularity === 'full';
   const id = full ? fullId : screenId;
   const sorted = full ? [...main, ...ctx].sort() : main;
@@ -226,7 +245,7 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   if (snap.dialog) label += ' › ' + snap.dialog;
 
   return {
-    id, fullId, screenId, route, label, dialog: snap.dialog || null, vw: snap.vw || null, keys: sorted, actions: [...actions.values()],
+    id, fullId, screenId, bodyId, route, label, dialog: snap.dialog || null, vw: snap.vw || null, keys: sorted, actions: [...actions.values()],
     context: { id: hash(ctx.join('\n')), keys: ctx },
     keyOf: (elIndex, el) => {
       const e = elements.find((x) => x.i === elIndex) || el;
