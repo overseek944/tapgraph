@@ -37,7 +37,7 @@ const defaultValue = (el, inputs) => {
 
 /**
  * @param {{url:string, maxActions?:number, pairs?:boolean, back?:boolean, headless?:boolean, config?:any,
- *          deny?:string, settleMs?:number, storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
+ *          deny?:string, settleMs?:number, deepLinks?:string[], storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
  */
 export async function explore(opts) {
   const { url, maxActions = 150, pairs = true, back = true, headless = true, inputs = {}, log = () => {} } = opts;
@@ -60,6 +60,11 @@ export async function explore(opts) {
   const replayFails = new Map();
   let walkKeys = /** @type {string[]} */ ([]);
   let entryId = '';
+  // Addresses to open directly once the ordinary exploration has nothing left (from the code model's
+  // routes, or --deep-links). A screen nobody links to in an empty app is still a screen.
+  const deep = [...new Set((opts.deepLinks || []).filter(Boolean))];
+  const startOf = new Map();     // stateId -> the address its recipe starts from
+  let curStart = url;
   let actions = 0; let resets = 0;
 
   // Optional project hook: log in through the UI, seed data, dismiss a banner. Runs in every fresh session.
@@ -90,13 +95,14 @@ export async function explore(opts) {
     ev({ t: 'snapshot', snap });
     const st = /** @type {any} */ (stateOf(snap, cfg));
     st.snap = snap;
-    if (!recipe.has(st.id) || recipe.get(st.id).length > walkKeys.length) recipe.set(st.id, [...walkKeys]);
+    if (!recipe.has(st.id) || recipe.get(st.id).length > walkKeys.length) { recipe.set(st.id, [...walkKeys]); startOf.set(st.id, curStart); }
     if (snap.blocker && st.actions.length < snap.elements.length / 2) log(`  ${st.label}: most of the page is covered by <${snap.blocker}>; what is underneath cannot be pressed`);
     if (!known.has(st.id)) { known.set(st.id, st); log(`  state ${known.size}: ${st.label}  (${st.actions.length} touch points)`); }
     return st;
   }
 
-  async function reset() {
+  async function reset(start = url) {
+    curStart = start;
     if (context) await context.close();
     context = await browser.newContext(opts.storageState ? { storageState: opts.storageState } : {});
     // Server-side state would make recipes unrepeatable; ask the backend to reset before each session.
@@ -113,7 +119,7 @@ export async function explore(opts) {
     if (setupFn) await setupFn({ context, page, baseUrl: url });
     ev({ t: 'reset' }); // anything the hook did is before this marker and is not part of the walk
     resets++; walkKeys = [];
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.goto(start, { waitUntil: 'domcontentloaded' });
     cur = await observe('load');
     if (!entryId) entryId = cur.id;
     depth = 0; prev = null;
@@ -236,13 +242,20 @@ export async function explore(opts) {
       const stranded = [...known.keys()].filter((id) => untried(id).length > 0).sort((a, b) => recipe.get(a).length - recipe.get(b).length);
       if (stranded.length) {
         const target = stranded[0];
-        await reset();
+        await reset(startOf.get(target) || url);
         for (const key of recipe.get(target)) if (actions >= maxActions || !(await perform(key))) break;
         if (cur.id !== target) {
           const n = (replayFails.get(target) || 0) + 1;
           replayFails.set(target, n);
           if (n >= 2) { abandoned.add(target); log(`  gave up on ${known.get(target).label}: its recorded recipe no longer leads there`); }
         }
+        continue;
+      }
+      if (deep.length) {
+        const link = deep.shift();
+        let target; try { target = new URL(link, url).href; } catch { continue; }
+        log(`  opening ${link} directly`);
+        await reset(target);
         continue;
       }
       if (!pairs) break;
@@ -254,6 +267,12 @@ export async function explore(opts) {
       if (!pair) continue;
       triedPairs.add(`${cur.id}|${pair.k1}>${pair.k2}`);
       if (await perform(pair.k1)) if (candidates(cur).includes(pair.k2)) await perform(pair.k2);
+    }
+    // Out of budget with addresses still unopened: at least look at each, so the map knows the screen exists.
+    while (deep.length && resets < maxActions * 2) {
+      const link = deep.shift();
+      let target; try { target = new URL(link, url).href; } catch { continue; }
+      await reset(target);
     }
   } finally {
     await browser.close();

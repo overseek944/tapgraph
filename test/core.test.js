@@ -242,7 +242,7 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
   const post = (events) => fetch(hub.url + '/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: { id: 's1', baseUrl: 'http://app.test/' }, events }) });
   try {
     assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'tapgraph');
-    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['live', 'wait_for_activity', 'history', 'gaps', 'next', 'hint']);
+    assert.deepEqual((await rpc('tools/list')).result.tools.map((t) => t.name), ['live', 'wait_for_activity', 'history', 'gaps', 'next', 'team', 'hint']);
     assert.equal((await call('live')).ready, false);
     const waiting = call('wait_for_activity', { since: 0, timeout_seconds: 10 });
     await post([{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]);
@@ -257,7 +257,28 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
     await call('hint', { text: 'Press Delete, then go Home and reopen the list.' });
     assert.equal((await (await fetch(hub.url + '/hints')).json())[0].text, 'Press Delete, then go Home and reopen the list.');
     assert.equal((await fetch(hub.url + '/live', { headers: { origin: 'https://evil.example' } })).status, 403);
+
+    // a second tester joins the same hub: each sees where the other is and what they already pressed here
+    const post2 = (events) => fetch(hub.url + '/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ session: { id: 's2', baseUrl: 'http://app.test/', meta: { tester: 'Ravi', role: 'admin' } }, events }) });
+    await post2([{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }, click(LIST, 'Delete'), { t: 'snapshot', snap: snap('/list', ['Delete', 'Undo']) }]);
+    const tm = await call('team');
+    assert.deepEqual(tm.testers.map((t) => t.id).sort(), ['s1', 's2']);
+    assert.equal(tm.testers.find((t) => t.id === 's2').tester, 'Ravi');
+    const forS1 = await (await fetch(hub.url + '/team?me=s1')).json();
+    assert.deepEqual(forS1.alsoPressed.map((x) => x.by), [['Ravi']], 'Ravi pressed Delete on the screen s1 is on');
+    assert.equal((await call('live', { session: 's1' })).sessionId, 's1');
+    assert.deepEqual([(await call('live')).sessionId, (await call('live')).tester.name], ['s2', 'Ravi'], 'by default: whoever acted last');
+    await call('hint', { text: 'only for Ravi', session: 's2' });
+    assert.deepEqual((await (await fetch(hub.url + '/hints?session=s1')).json()).map((h) => h.text), ['Press Delete, then go Home and reopen the list.']);
+    assert.ok((await (await fetch(hub.url + '/hints?session=s2')).json()).some((h) => h.text === 'only for Ravi'));
   } finally { rl.close(); hub.close(); }
+  // a hub other machines can reach must have a token, and refuses requests without it
+  await assert.rejects(async () => startServer({ port: 0, host: '0.0.0.0' }), /needs --token/);
+  const shared = await startServer({ port: 0, token: 'sesame', tracesDir: dir });
+  try {
+    assert.equal((await fetch(shared.url + '/live')).status, 401);
+    assert.equal((await fetch(shared.url + '/live', { headers: { 'x-tapgraph-token': 'sesame' } })).status, 200);
+  } finally { shared.close(); }
   assert.ok(existsSync(join(dir, 's1.trace.json')), 'the session is saved as a trace for the team map');
 });
 

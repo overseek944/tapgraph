@@ -42,6 +42,10 @@ test('crawler: explores the demo shop and reaches screens behind actions', opts,
     const routes = new Set(Object.values(g.states).map((s) => s.route));
     for (const r of ['/', '#/product/:id', '#/cart', '#/orders', '#/signin']) assert.ok(routes.has(r), 'missing ' + r);
     assert.equal(analyze(g).summary.transitions.tested, 0, 'crawling alone never counts as tested');
+    // addresses the code model knows are opened directly, even when the click budget is far too small to get there
+    const tiny = await explore({ url, maxActions: 2, pairs: false, deepLinks: ['#/confirmation', '#/orders'] });
+    const seen = new Set(Object.values(buildGraph([tiny]).states).map((s) => s.route));
+    assert.ok(seen.has('#/confirmation') && seen.has('#/orders'), 'deep links were opened: ' + [...seen].join(', '));
   } finally { server.close(); }
 });
 
@@ -216,6 +220,28 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     assert.match(md, /## Steps to reproduce[\s\S]*Click “Checkout”/);
     assert.match(md, /Screenshot: `bug-/);
     await panel.getByText('Bug reported: Checkout shows no total').waitFor({ timeout: 8000 });   // it is part of the session now
+
+    // A shared hub: the panel connects with the team token, and shows a teammate who is testing at the same time.
+    const { startServer } = await import('../src/server/serve.js');
+    const hub = await startServer({ port: 0, token: 'sesame', map, model, tracesDir: join(tmp, 'hub') });
+    try {
+      await panel.locator('#setup > summary').click();
+      await panel.locator('#server').fill(hub.url);
+      await panel.locator('#connect').click();
+      await panel.getByText(/needs the team token/).waitFor({ timeout: 5000 });          // no token, no entry
+      await panel.locator('#token').fill('sesame');
+      await panel.locator('#connect').click();
+      await panel.getByText(/^Connected\./).waitFor({ timeout: 8000 });
+      await page.getByLabel('Gift wrap').check();                                           // my next action reaches the hub
+      await page.waitForTimeout(900);
+      const mate = { url: url + '#/orders', title: 'Tiny Shop', headings: ['Orders'], hasH1: true, elements: [{ i: 0, role: 'link', name: 'Continue shopping', struct: 'a', region: 'main' }] };
+      const res = await fetch(hub.url + '/events', { method: 'POST', headers: { 'content-type': 'application/json', 'x-tapgraph-token': 'sesame' }, body: JSON.stringify({ session: { id: 'mate-1', baseUrl: url, meta: { tester: 'Ravi', role: 'customer' } }, events: [{ t: 'snapshot', snap: mate, ts: Date.now() }] }) });
+      assert.equal(res.status, 200);
+      await panel.getByText(/Testing right now · 2 people/i).waitFor({ timeout: 10000 });
+      assert.match(await panel.locator('#main').innerText(), /Ravi as customer is on Orders/);
+      const tm = await (await fetch(hub.url + '/team', { headers: { 'x-tapgraph-token': 'sesame' } })).json();
+      assert.equal(tm.testers.length, 2, 'the hub has my session and the teammate');
+    } finally { hub.close(); }
   } finally { server.close(); if (context) await context.close(); }
 });
 

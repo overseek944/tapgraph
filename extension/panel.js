@@ -12,6 +12,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 let ctx = prepare(null, null);
 let store = { map: null, model: null, settings: {}, session: null };
 let hints = [];
+/** @type {{testers: any[], alsoPressed: any[]}} who else is testing right now (from a shared hub) */
+let team = { testers: [], alsoPressed: [] };
+const hubHeaders = () => (store.settings && store.settings.token ? { 'x-tapgraph-token': store.settings.token } : {});
 let showMarks = true;
 let lastAdvice = null;
 let tl = { steps: [], startUrl: '' };
@@ -29,6 +32,7 @@ async function loadStore() {
   store.settings = store.settings || {};
   ctx = prepare(store.map || null, store.model || null, { changed: store.changed || null });
   $('server').value = store.settings.server || '';
+  $('token').value = store.settings.token || '';
   if (store.prefs) { $('tester').value = store.prefs.tester || ''; $('build').value = store.prefs.build || ''; $('role').value = store.prefs.role || ''; }
   $('roles').innerHTML = [...new Set((store.model?.screens || []).flatMap((s) => s.roles || []))].map((r) => `<option value="${esc(r)}">`).join('');
   const chg = store.changed ? `; ${store.changed.owners.length} screens and components changed in this build` : '';
@@ -71,7 +75,7 @@ function nextSection(n) {
 }
 
 function touchList(items) {
-  return `<ul>${items.map((t) => `<li>${t.changed ? '<span class="pill hz">CHANGED IN THIS BUILD</span>' : ''}${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}${(t.probes || []).map(probeLine).join('')}</li>`).join('')}</ul>`;
+  return `<ul>${items.map((t) => `<li>${t.changed ? '<span class="pill hz">CHANGED IN THIS BUILD</span>' : ''}${t.status === 'new' ? '<span class="pill new">NEVER TESTED</span>' : t.status === 'crawled' ? '<span class="pill new">NO HUMAN YET</span>' : t.seq ? '<span class="pill seq">TRY NOW</span>' : t.status === 'done' ? '<span class="pill ok">YOU DID</span>' : '<span class="pill idle">TESTED</span>'}${esc(t.label)}${t.region === 'chrome' ? ' <span class="muted">site menu</span>' : ''}${t.warn ? ` <span class="pill hz">${esc(t.warn)}</span>` : ''}${t.mate ? ` <span class="pill idle">${esc(t.mate)} also pressed this</span>` : ''}${t.does ? `<span class="does">${esc(t.does)}</span>` : ''}${t.affects && t.affects.length ? `<span class="does also">May also change: ${esc(t.affects.join(', '))}</span>` : ''}${(t.probes || []).map(probeLine).join('')}</li>`).join('')}</ul>`;
 }
 
 function render(a, session) {
@@ -89,6 +93,10 @@ function render(a, session) {
   for (const f of a.findings) {
     H.push(`<section class="alert"><h2>Something went wrong</h2><h3>${esc(f.title)}</h3><p class="muted">${esc(f.detail)}</p><ol>${f.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol><div class="row" style="margin-top:8px"><button data-copy="${esc(JSON.stringify(f))}" type="button">Copy bug report</button></div></section>`);
   }
+  const mates = (team.testers || []).filter((x) => !x.me && x.idleSeconds < 1800);
+  if (mates.length) H.push(`<section><h2>Testing right now · ${mates.length + 1} people</h2><ul>${mates.map((x) => `<li><strong>${esc(x.tester)}</strong>${x.role ? ` <span class="muted">as ${esc(x.role)}</span>` : ''} is on <strong>${esc(x.screen || 'a page not seen yet')}</strong> <span class="muted">${x.actions} actions${x.idleSeconds > 90 ? `, idle ${Math.round(x.idleSeconds / 60)} min` : ''}${a.screen && x.state === a.screen.id ? ' · the same screen as you' : ''}</span></li>`).join('')}</ul></section>`);
+  const also = new Map((team.alsoPressed || []).map((x) => [x.key, x.by]));
+  for (const t of a.touchpoints) if (also.has(t.key)) t.mate = also.get(t.key).join(', ');
   for (const h of hints.slice(-3).reverse()) H.push(`<section class="agent"><h2>Agent</h2><p>${esc(h.text)}</p></section>`);
   if (a.lastAction && a.lastAction.surprise) H.push(`<section class="seq"><h2>Unusual result</h2><p>${esc(a.lastAction.surprise)}. Check that this is intended.</p></section>`);
 
@@ -166,10 +174,18 @@ async function refresh() {
 async function pollHints() {
   const base = (store.settings.server || '').replace(/\/$/, '');
   if (!base) return;
+  const me = store.session ? encodeURIComponent(store.session.id) : '';
   try {
-    const res = await fetch(base + '/hints');
-    const next = await res.json();
-    if (JSON.stringify(next) !== JSON.stringify(hints)) { hints = next; refreshSoon(); }
+    const [next, tm] = await Promise.all([
+      fetch(base + '/hints' + (me ? '?session=' + me : ''), { headers: hubHeaders() }).then((r) => r.json()),
+      fetch(base + '/team' + (me ? '?me=' + me : ''), { headers: hubHeaders() }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    let changed = false;
+    if (Array.isArray(next) && JSON.stringify(next) !== JSON.stringify(hints)) { hints = next; changed = true; }
+    // idle seconds tick all the time: only a change in who is where is worth a redraw
+    const sig = (t) => JSON.stringify([(t.testers || []).map((x) => [x.id, x.screen, x.actions]), t.alsoPressed]);
+    if (tm && tm.testers && sig(tm) !== sig(team)) { team = tm; changed = true; }
+    if (changed) refreshSoon();
   } catch { /* server not running */ }
 }
 
@@ -242,8 +258,12 @@ $('connect').addEventListener('click', async () => {
   const server = $('server').value.trim() || 'http://127.0.0.1:7717';
   try {
     const base = server.replace(/\/$/, '');
-    const [map, model, changed] = await Promise.all(['/map', '/model', '/changed'].map((p) => fetch(base + p).then((r) => (r.ok ? r.json() : null))));
-    await chrome.storage.local.set({ settings: { server }, ...(map ? { map } : {}), ...(model ? { model } : {}) });
+    const token = $('token').value.trim();
+    const head = token ? { 'x-tapgraph-token': token } : {};
+    const probe = await fetch(base + '/health', { headers: head });
+    if (probe.status === 401) { $('loaded').textContent = 'That server needs the team token (ask whoever started it).'; return; }
+    const [map, model, changed] = await Promise.all(['/map', '/model', '/changed'].map((p) => fetch(base + p, { headers: head }).then((r) => (r.ok ? r.json() : null))));
+    await chrome.storage.local.set({ settings: { server, ...(token ? { token } : {}) }, ...(map ? { map } : {}), ...(model ? { model } : {}) });
     if (changed) await chrome.storage.local.set({ changed }); else await chrome.storage.local.remove('changed');
     await loadStore();
     $('loaded').textContent = 'Connected. ' + $('loaded').textContent;

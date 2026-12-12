@@ -69,7 +69,8 @@ button.link{border:0;background:none;color:var(--accent);padding:0;font-size:12p
     <label for="tester">Tester</label><input type="text" id="tester" placeholder="your name">
     <label for="build">Build or ticket</label><input type="text" id="build" placeholder="e.g. 2.14.0-rc1">
     <label for="role">Role you are signed in as (scenarios are counted per role)</label><input type="text" id="role" list="roles" placeholder="e.g. admin"><datalist id="roles"></datalist>
-    <label for="server">Local TapGraph server (optional, lets an AI agent follow along)</label><input type="text" id="server" placeholder="http://127.0.0.1:7717">
+    <label for="server">TapGraph server (optional: lets an AI agent follow along, and a team see who is where)</label><input type="text" id="server" placeholder="http://127.0.0.1:7717">
+    <label for="token">Team token (only for a shared server)</label><input type="password" id="token" placeholder="leave empty for a server on this computer" autocomplete="off">
     <div class="row" style="margin-top:8px">
       <button id="connect" type="button">Connect</button>
       <button id="load-map" type="button">Load map…</button>

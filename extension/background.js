@@ -78,7 +78,7 @@ async function forward(session, ev) {
   if (!settings || !settings.server) return;
   const { id, startedAt, baseUrl, meta } = session;
   fetch(settings.server.replace(/\/$/, '') + '/events', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: { 'content-type': 'application/json', ...(settings.token ? { 'x-tapgraph-token': settings.token } : {}) },
     body: JSON.stringify({ session: { id, startedAt, baseUrl, meta }, events: [ev] }),
   }).catch(() => {});
 }

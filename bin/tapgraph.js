@@ -13,8 +13,10 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
 
   tapgraph crawl <url> [-o traces/crawl.json] [--max-actions 150] [--no-pairs] [--no-back] [--headed]
                  [--storage-state state.json] [--setup setup.mjs] [--reset-url URL] [--role admin]
+                 [--model expected-model.json] [--deep-links /a,/b]
       Explore the running app in a real browser and write a trace. Start signed in with a saved
       login (--storage-state), a login script (--setup), and a clean backend per session (--reset-url).
+      With --model, addresses the code knows are opened directly once clicking around finds nothing new.
   tapgraph login <url> [-o state.json]
       Opens a browser window; sign in by hand, close the window, and the login is saved for crawls.
   tapgraph build <trace.json...> [-o graph.json]
@@ -30,9 +32,11 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
 
   Live co-pilot (see docs/COPILOT.md)
   tapgraph serve [--map graph.json] [--model expected-model.json] [--changed changed.json] [--traces traces/] [--port 7717]
-      Local hub: the Chrome side panel streams the tester's session here, an AI agent follows it.
-  tapgraph mcp [--server http://127.0.0.1:7717]
-      MCP server (stdio) for Claude Code or any MCP client: live, wait_for_activity, history, gaps, next, hint.
+                 [--host 0.0.0.0 --token <secret>]
+      Hub: the Chrome side panel streams the tester's session here, an AI agent follows it. By default only
+      this machine can reach it. With --host and --token a whole team connects to one hub and sees who is where.
+  tapgraph mcp [--server http://127.0.0.1:7717] [--token <secret>]
+      MCP server (stdio) for Claude Code or any MCP client: live, wait_for_activity, history, gaps, next, team, hint.
 
   tapgraph changed --since <git-ref> [--dir <repo-dir>] [--model expected-model.json] [-o changed.json]
       What a build changed, in testers' terms: the screens, components and risky sequences whose code
@@ -76,9 +80,12 @@ const testedBy = flags['tested-by'] ? String(flags['tested-by']).split(',') : co
 try {
   if (cmd === 'crawl') {
     if (!pos[0]) throw new Error('crawl needs a URL');
+    // every address the code model knows that needs no id: opened directly when clicking around runs dry
+    const fromModel = flags.model ? readJson(flags.model).screens.flatMap((s) => [s.route, ...(s.routes || [])]).filter((r) => r && !/[:*\[{]/.test(r) && r !== '/') : [];
+    const deepLinks = [...(flags['deep-links'] ? String(flags['deep-links']).split(',').map((x) => x.trim()) : []), ...fromModel];
     const { explore } = await import('../src/crawler/explore.js');
     const trace = await explore({
-      url: pos[0], maxActions: Number(flags['max-actions'] || 150), pairs: flags.pairs !== false, back: flags.back !== false,
+      url: pos[0], maxActions: Number(flags['max-actions'] || 150), pairs: flags.pairs !== false, back: flags.back !== false, deepLinks,
       headless: !flags.headed, config, inputs: config.inputs || {}, deny: config.deny, log: (s) => console.error(s),
       storageState: flags['storage-state'] || config.storageState, setup: flags.setup || config.setup, resetUrl: flags['reset-url'] || config.resetUrl, role: flags.role,
     });
@@ -116,12 +123,13 @@ try {
     const hub = await startServer({
       port: Number(flags.port || 7717), map: flags.map ? readJson(flags.map) : null, model: flags.model ? readJson(flags.model) : null, changed: flags.changed ? readJson(flags.changed) : null,
       tracesDir: flags.traces || 'traces', log: (m) => console.error(m),
+      host: flags.host === true || !flags.host ? '127.0.0.1' : String(flags.host), token: flags.token && flags.token !== true ? String(flags.token) : null,
     });
     console.error(`TapGraph hub on ${hub.url}  (map: ${flags.map || 'none'}, code model: ${flags.model || 'none'})\nIn the side panel: open "Session, map and export" and press Connect. Ctrl+C to stop.`);
     process.on('SIGINT', () => { hub.close(); process.exit(0); });
   } else if (cmd === 'mcp') {
     const { runMcp } = await import('../src/server/mcp.js');
-    runMcp({ server: flags.server === true ? undefined : flags.server });
+    runMcp({ server: flags.server === true ? undefined : flags.server, token: flags.token && flags.token !== true ? String(flags.token) : undefined });
   } else if (cmd === 'code-scan') {
     const { scan, writeSetup } = await import('../src/setup/scan.js');
     const root = pos[0] || '.';
