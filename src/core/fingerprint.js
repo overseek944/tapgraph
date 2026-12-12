@@ -36,7 +36,11 @@ export const DEFAULT_CONFIG = {
    * force it; otherwise the builder LEARNS it: a control seen on most routes is chrome (chromeSigs).
    */
   chrome: [],
+  /** controls whose whole name is a figure count as data: one touch point per kind, and never a new state */
+  numbersAreData: true,
   chromeSigs: null,
+  /** learned like chromeSigs: controls that come and go on the same address (banners, mode toggles, open menus) */
+  floatSigs: null,
   /** sources that count as "tested" (crawl only discovers) */
   testedBy: ['manual', 'playwright'],
 };
@@ -73,7 +77,11 @@ export function requestSig(method, url, baseUrl) {
 // (empty vs not), "Cart (3)" and "Cart (5)" are the same one.
 /** identity of one control across pages, used to learn which controls are site chrome */
 // Role + name, not structure: a sidebar that can be pinned or floating changes its markup but not what it is.
-export const chromeSig = (e) => (normName(e.name) ? `${e.role}|${normName(e.name)}` : `${e.role}||${e.struct}`);
+// Figures are left out: "All accounts 1,204.50" and "All accounts 0.00" are the same menu item.
+export const chromeSig = (e) => {
+  const words = normName(e.name).replace(/[^\p{L}]+/gu, ' ').trim();
+  return words ? `${e.role}|${words}` : `${e.role}||${e.struct}`;
+};
 
 /**
  * Many apps build their sidebar and top bar from plain divs. A control that shows up on most
@@ -91,7 +99,38 @@ export function learnChrome(snapshots, cfg = DEFAULT_CONFIG) {
   return [...routesOf].filter(([, rs]) => rs.size >= Math.max(3, Math.ceil(routes.size * 0.6))).map(([k]) => k).sort();
 }
 
+/**
+ * Controls that come and go on the same address, on several addresses: a welcome banner until it is
+ * dismissed, "Disable privacy mode" while the mode is on, the items of a menu that happens to be open.
+ * They say something about the session, not about which screen this is. Each one doubles the number of
+ * states if it is part of a screen's identity, so they are kept as context, like site chrome.
+ * @param {any[]} snapshots @param {string[]} chrome sigs already known as chrome @returns {string[]}
+ */
+export function learnFloating(snapshots, cfg = DEFAULT_CONFIG, chrome = []) {
+  const known = new Set(chrome);
+  const perRoute = new Map(); // route -> { n, seen: Map<sig, count> }
+  for (const snap of snapshots) {
+    if (snap.dialog) continue;
+    const r = routeOf(snap.url, cfg);
+    const g = perRoute.get(r) || perRoute.set(r, { n: 0, seen: new Map() }).get(r);
+    g.n++;
+    for (const k of new Set((snap.elements || []).map(chromeSig))) g.seen.set(k, (g.seen.get(k) || 0) + 1);
+  }
+  if (perRoute.size < 3) return [];
+  const flicker = new Map();
+  for (const g of perRoute.values()) {
+    if (g.n < 3) continue;
+    for (const [k, c] of g.seen) if (c < g.n && !known.has(k)) flicker.set(k, (flicker.get(k) || 0) + 1);
+  }
+  const need = Math.max(3, Math.ceil(perRoute.size * 0.15));
+  return [...flicker].filter(([, n]) => n >= need).map(([k]) => k).sort();
+}
+
 export const normName = (s) => (s || '').replace(/\d+([.,]\d+)*/g, (m) => (/^[0.,]+$/.test(m) ? '0' : '#')).replace(/\s+/g, ' ').trim().slice(0, 60);
+
+const numeric = (n) => !!n && !/\p{L}/u.test(n);
+/** the last three tags of an element's structure, without classes or ids (styling classes follow the data) */
+const tagsOf = (struct) => String(struct || '').split('>').slice(-3).map((p) => p.replace(/[.#[].*$/, '')).join('>');
 
 const flagsOf = (e) => (e.disabled ? '|disabled' : '') + (e.checked ? '|checked' : '') + (e.expanded ? '|expanded' : '') + (e.current ? '|current' : '');
 const matches = (list, s) => list.some((re) => new RegExp(re, 'i').test(s));
@@ -129,6 +168,7 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   const elements = (snap.elements || []).filter((e) => !matches(cfg.ignore, `${e.role}|${e.name}`))
     .map((e) => (e.region !== 'chrome' && ((learned && learned.has(chromeSig(e))) || (cfg.chrome && cfg.chrome.length && matches(cfg.chrome, e.struct))) ? { ...e, region: 'chrome' } : e));
   const collapsed = collapsedGroups(elements, cfg);
+  const floating = cfg.floatSigs ? (cfg.floatSigs instanceof Set ? cfg.floatSigs : (cfg.floatSigs = new Set(cfg.floatSigs))) : null;
 
   // Two different controls can share role+name (a "Sign in" button in the header and one
   // in the form). The first structure seen keeps the plain key; later ones get ~2, ~3.
@@ -137,6 +177,10 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
     const gid = e.role + '§' + e.struct;
     if (collapsed.has(gid)) return `${e.role}|*${e.struct.split('>').slice(-2).join('>')}`;
     const n = normName(e.name);
+    // A control whose whole name is a figure (a cell in a table of amounts, a page number) is data.
+    // How many there are, which are zero or negative, and the styling class a negative one gets must not
+    // make a new screen: on a real budget app that alone turned 30 screens into 300.
+    if (cfg.numbersAreData !== false && numeric(n)) return `${e.role}|#@${tagsOf(e.struct)}`;
     const k = `${e.role}|${n || '@' + (e.testid || e.struct.split('>').pop())}`;
     const structs = structsByKey.get(k) || structsByKey.set(k, []).get(k);
     if (!structs.includes(e.struct)) structs.push(e.struct);
@@ -156,12 +200,14 @@ export function stateOf(snap, cfg = DEFAULT_CONFIG) {
   const actions = new Map();
   for (const e of elements) {
     const k = baseKey(e);
-    (e.region === 'chrome' ? ctxKeys : keys).add(k + flagsOf(e));
+    (e.region === 'chrome' || (floating && floating.has(chromeSig(e))) ? ctxKeys : keys).add(k + flagsOf(e));
     if (e.disabled || e.covered) continue; // visible but not usable right now
     const a = actions.get(k);
     if (a) a.count++;
     else actions.set(k, { key: k, label: labelOf(e), role: e.role, elIndex: e.i, selector: e.selector, external: !!e.external || !!e.newTab, region: e.region, count: 1 });
   }
+  // several figures of one kind: offered once, like any other repeated row
+  for (const a of actions.values()) if (a.key.includes('|#@') && a.count > 1) a.label = `${a.label} (any of ${a.count})`;
   const main = [...keys].sort();
   const ctx = [...ctxKeys].sort();
   const screenId = 's_' + hash([route, snap.dialog || '', ...main].join('\n'));

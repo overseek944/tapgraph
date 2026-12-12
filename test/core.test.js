@@ -739,3 +739,38 @@ test('dialogs: recognised by what is in them when the title is not the one in th
   const labels = Object.values(g.states).map((s) => [s.label, placeName(g, idx, s)]);
   assert.ok(labels.every(([, shown]) => !/#\d|after “/.test(shown)), JSON.stringify(labels));
 });
+
+test('data does not multiply screens: figures, banners that come and go, a menu with balances', async () => {
+  const { stateOf, learnChrome, learnFloating, chromeSig, DEFAULT_CONFIG } = await import('../src/core/fingerprint.js');
+  const el = (role, name, struct = 'div>a', region = 'main') => ({ role, name, struct, region });
+  let n = 0;
+  const page = (path, extra = [], opt = {}) => ({ url: 'http://app.test' + path, title: 'App', headings: [], hasH1: false,
+    elements: [el('link', `All accounts ${opt.total ?? '1,204.50'}`, 'div.side>a'), el('link', 'Budget', 'div.side>a.x'), el('button', opt.privacy ? 'Disable privacy mode' : 'Enable privacy mode', 'div.top>button'),
+      ...(opt.banner ? [el('button', 'Take the tour', 'div.toast>button')] : []), ...extra].map((e) => ({ ...e, i: n++ })) });
+  const cells = (...vals) => vals.map((v) => el('button', v, v.startsWith('-') ? 'td.neg>span.css-9x>button.red' : 'td>span.css-1a>button'));
+  // ten addresses; on four of them the banner and the privacy mode differ between visits of the same address
+  const paths = ['/budget', '/accounts', '/reports', '/payees', '/rules', '/settings', '/tags', '/schedules', '/help', '/about'];
+  const snaps = paths.flatMap((p, i) => (i < 4
+    ? [page(p, [el('button', 'Save ' + i)], { banner: true }), page(p, [el('button', 'Save ' + i)], { total: '0.00' }), page(p, [el('button', 'Save ' + i)], { privacy: true, banner: i % 2 === 0 })]
+    : [page(p, [el('button', 'Save ' + i)])]));
+  const chrome = learnChrome(snaps);
+  assert.ok(chrome.includes(chromeSig(el('link', 'All accounts 9.99'))), 'the menu item is the same whatever balance it shows');
+  assert.ok(chrome.includes('button|Enable privacy mode') && !chrome.includes('button|Disable privacy mode'), 'the rarer face of a toggle is not on most addresses');
+  const floating = learnFloating(snaps, DEFAULT_CONFIG, chrome);
+  assert.deepEqual(floating, ['button|Disable privacy mode', 'button|Take the tour']);
+  const cfg = { ...DEFAULT_CONFIG, chromeSigs: chrome, floatSigs: floating };
+  const ids = new Set(snaps.map((s) => stateOf(s, cfg).id));
+  assert.equal(ids.size, 10, 'one screen per address, not one per banner x mode x balance');
+  assert.equal(new Set(snaps.map((s) => stateOf(s, { ...cfg, floatSigs: [] }).id)).size > 10, true, 'without the learning each combination is its own screen');
+  assert.equal(new Set(snaps.map((s) => stateOf(s, { ...cfg, granularity: 'full' }).id)).size > 10, true, 'the crawler still tells them apart');
+
+  // a table of amounts: how many cells, which are zero or negative, and their styling classes are data
+  const a = stateOf(page('/budget', cells('400.00', '0.00', '-51.82')), cfg);
+  const b = stateOf(page('/budget', cells('12.00', '9.50', '0.00', '0.00', '77.10')), cfg);
+  assert.equal(a.id, b.id);
+  const cell = b.actions.find((x) => x.key.includes('|#@'));
+  assert.match(cell.label, /\(any of 5\)$/);
+  assert.notEqual(stateOf(page('/budget', cells('12.00')), { ...cfg, numbersAreData: false }).id, stateOf(page('/budget', cells('0.00')), { ...cfg, numbersAreData: false }).id, 'the old behaviour is one setting away');
+  // a figure inside a name with words still distinguishes empty from not: "Cart (0)" vs "Cart (3)"
+  assert.notEqual(stateOf(page('/budget', [el('link', 'Cart (0)')]), cfg).id, stateOf(page('/budget', [el('link', 'Cart (3)')]), cfg).id);
+});

@@ -72,7 +72,7 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 
 
 00. [x] **Find out how many hazards are real** (`tasks/05-verify-hazards.md`). Done in v0.6 for 11 of the 26 sampled; all 11 real. The 15 not tried need two users, a linked bank, the desktop build or long scripted setups.
-00a. [ ] **Data that changes between sessions blows up the map** (`tasks/06-stable-states.md`). On Actual's demo budget 30 real screens became 309 states. Needs per-app `ignore`/`collapse` suggestions computed from the traces, not hand tuning.
+00a. [x] **Data that changes between sessions blows up the map** (`tasks/06-stable-states.md`). Done after v0.6 without per-app tuning: figures are data, menu items are compared without their figures, controls that come and go are learned as context. Actual's map went from 309 states to 55.
 00b. [ ] **Re-read with the current playbook.** The Actual model predates `source`, `when`, `needs`, `notRead` and probes (12 of 95 units have probes). A full re-read would show what the playbook produces today.
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.

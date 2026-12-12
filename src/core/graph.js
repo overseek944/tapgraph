@@ -10,7 +10,7 @@
  * the next action, i.e. the state the UI settled into. If no snapshot arrives,
  * the action was a self-loop.
  */
-import { DEFAULT_CONFIG, stateOf, requestSig, hash, learnChrome } from './fingerprint.js';
+import { DEFAULT_CONFIG, stateOf, requestSig, hash, learnChrome, learnFloating } from './fingerprint.js';
 
 /** @param {any[]} traces @param {any} [config] */
 export function buildGraph(traces, config = {}) {
@@ -20,12 +20,14 @@ export function buildGraph(traces, config = {}) {
     const snaps = [];
     for (const t of traces) for (const e of t.events || []) { if (e.t === 'snapshot') snaps.push(e.snap); else if (e.t === 'action' && e.before) snaps.push(e.before); }
     cfg.chromeSigs = learnChrome(snaps, cfg);
+    if (!cfg.floatSigs) cfg.floatSigs = learnFloating(snaps, cfg, cfg.chromeSigs);
   }
+  if (!cfg.floatSigs) cfg.floatSigs = [];
   const g = {
     version: 1,
     generatedAt: new Date().toISOString(),
     baseUrl: traces.find((t) => t.baseUrl)?.baseUrl || '',
-    config: { ...cfg, chromeSigs: [...cfg.chromeSigs] },
+    config: { ...cfg, chromeSigs: [...cfg.chromeSigs], floatSigs: [...cfg.floatSigs] },
     entries: /** @type {string[]} */ ([]),
     states: /** @type {Record<string, any>} */ ({}),
     transitions: /** @type {Record<string, any>} */ ({}),

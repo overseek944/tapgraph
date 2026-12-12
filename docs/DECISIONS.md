@@ -125,3 +125,6 @@ The hazard check reproduced one. The repository may become public at any time, s
 ### 2026-12-12 — Testers see screen names, the map keeps its own
 The map needs "Budget #31" to tell states apart. A person needs "Budget". The two are separate fields now; nothing in the panel, the guide or a bug report shows the map's suffix.
 
+### 2026-12-12 — What comes and goes is context, and figures are data
+A real budget app turned 40 screens into 309 states. Not because of anything exotic: amounts in cells, balances in the menu, a banner, a mode toggle. Asking every team to tune `ignore` and `collapse` for that would mean nobody gets a usable map on day one. Three rules now hold without configuration: a control whose whole name is a figure is data; site chrome is recognised without the figures in its labels; a control that is sometimes there and sometimes not on the same address, on several addresses, is context. The cost: at screen level, two states that differ only by such a control are one screen (they remain distinct for the crawler and in the fine graph). `floatSigs` and `numbersAreData` switch it off.
+

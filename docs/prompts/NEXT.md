@@ -12,8 +12,8 @@ What has still never happened, in order of how much it matters:
 
 Without the owner, the most valuable next tasks:
 
-1. `tasks/06-stable-states.md`: data that differs between sessions turned 30 screens into 309 states on Actual. Compute `ignore`/`collapse` suggestions from traces.
-2. `tasks/01-minimise-recipes.md`: still open from v0.1.
+1. `tasks/01-minimise-recipes.md`: still open from v0.1.
+2. Re-crawl Actual with the current crawler (it now waits for lazy pages) and re-read two or three units with the current playbook, to see what `source`, `when`, `needs` and `notRead` look like when agents write them from the start.
 3. Finish `tasks/05-verify-hazards.md` for the medium-risk sample (6 need only a long scripted setup).
 
 **Before the repository is made public**: read "Open questions for the owner" in `docs/ROADMAP.md`. One item there is not optional.

@@ -73,7 +73,9 @@ const ROW = /\(any of \d+\)/i;
 const patternHit = (label, tp) => {
   if (!tp || typeof tp !== 'object' || !tp.pattern) return false;
   if (broadPattern(tp.pattern)) return ROW.test(label);
-  try { return new RegExp(tp.pattern, 'i').test(label); } catch { return false; }
+  // "1,250.00 (any of 12)": the pattern describes the figure, not the recorder's row suffix
+  const bare = String(label).replace(/ \(any of \d+\)$/i, '');
+  try { const re = new RegExp(tp.pattern, 'i'); return re.test(label) || (bare !== label && re.test(bare)); } catch { return false; }
 };
 
 /**

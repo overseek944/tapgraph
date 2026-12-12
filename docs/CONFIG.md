@@ -12,6 +12,10 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
   "ignore": ["button\\|Chat with us", "link\\|.*ago$"],   // regexes on "role|name": drop volatile elements
   "query": "ignore",              // "ignore" | "keys" | "full": how much of ?query is part of the route
   "chrome": ["div\\.sidebar"],     // regexes on element structure: always site chrome (menus, top bar), whatever the markup says
+  "floatSigs": null,              // null: learn controls that come and go on the same address (banners, mode toggles, open menus)
+                                  // and keep them out of a screen's identity. []: do not. ["button|Take the tour"]: exactly these.
+  "numbersAreData": true,         // a control whose whole name is a figure (a table cell, a page number) is data: one touch point
+                                  // per kind and never a new state
 
   // ---- coverage ----
   "testedBy": ["manual", "playwright"],   // trace sources that count as tested
@@ -29,7 +33,8 @@ Optional `tapgraph.config.json` in the working directory, or `--config path`. Ev
 
 | Symptom | Likely cause | Try |
 |---|---|---|
-| Hundreds of states that look the same | data rows not collapsing, or volatile text in names | lower `collapseThreshold`, add `collapse`, add `ignore` |
+| Hundreds of states that look the same | data rows not collapsing, or volatile text in names | first run `tapgraph report graph.json`: it says what was learned as site menu and as "come and go". Then lower `collapseThreshold`, add `collapse`, add `ignore` |
+| Two different states of a screen were merged | a control that tells them apart was learned as "come and go" | set `floatSigs` to the list you want (or `[]`) |
 | Many "does not always lead to the same place" findings that are obviously fine | states merged too coarsely | `"granularity": "full"`, or `"query": "keys"` if views differ by query string |
 | Timestamps, counters, usernames create new states | volatile element names | `ignore` them |
 | Crawler stuck at login or a form | default input values rejected | add `inputs` |

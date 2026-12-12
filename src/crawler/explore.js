@@ -120,6 +120,8 @@ export async function explore(opts) {
     ev({ t: 'reset' }); // anything the hook did is before this marker and is not part of the walk
     resets++; walkKeys = [];
     await page.goto(start, { waitUntil: 'domcontentloaded' });
+    // an address opened directly often shows its frame first and its content after a lazy load
+    if (start !== url) await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     cur = await observe('load');
     if (!entryId) entryId = cur.id;
     depth = 0; prev = null;

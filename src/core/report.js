@@ -31,6 +31,9 @@ export function summaryText(g, a) {
     `  sequences    ${s.sequences.tested}/${s.sequences.total} tested (${pct(s.sequences)}%)`,
     `  never tried  ${s.untriedActions} touch points seen on screen but never used by anyone`,
     `  by source    ${Object.entries(s.transitionsBySource).map(([k, v]) => `${k}:${v}`).join('  ')}   (tested = ${a.testedBy.join(' + ')})`,
+    // what the builder decided is not part of a screen's identity; wrong guesses are fixed in tapgraph.config.json
+    ...((g.config?.chromeSigs || []).length ? [`  site menu    ${g.config.chromeSigs.length} controls seen on most addresses are kept as context, not as part of each screen`] : []),
+    ...((g.config?.floatSigs || []).length ? [`  come and go  ${g.config.floatSigs.map((k) => k.split('|').slice(1).join('|') || k).slice(0, 8).join(', ')}${g.config.floatSigs.length > 8 ? `, +${g.config.floatSigs.length - 8}` : ''} (same address with and without them: context too)`] : []),
     '',
     `Findings (${a.findings.length})`,
     ...a.findings.map((f) => `  [${f.severity}] ${f.title}\n      ${f.detail}` +
