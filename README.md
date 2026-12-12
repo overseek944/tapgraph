@@ -35,7 +35,7 @@ Full guide: **[docs/COPILOT.md](docs/COPILOT.md)**.
 
 ```bash
 npm install
-npm test          # 38 tests, including a real-browser run of the side panel on the demo shop
+npm test          # 41 tests, including a real-browser run of the side panel on the demo shop
 npm run demo      # crawls the demo shop, records a happy-path test, builds map + charters + report
 ```
 
@@ -61,6 +61,7 @@ npx tapgraph code-scan .                       # inventory + resumable work queu
 npx tapgraph login https://staging.example.com -o state.json          # sign in by hand once
 npx tapgraph crawl https://staging.example.com --storage-state state.json --max-actions 600 -o traces/crawl.json
 npx tapgraph build traces/*.json -o graph.json
+npx tapgraph minimise graph.json --url https://staging.example.com     # errors the crawler hit: 40 recorded steps become the few that matter
 
 # every build: what changed, in testers' terms; and the sign-off sheet afterwards
 npx tapgraph changed --since v2.13.0
@@ -106,7 +107,7 @@ The recorder stores element roles and names, URLs, and request method + path. It
 
 ## Status
 
-v0.6, working prototype. Everything above runs and is covered by 38 tests on the bundled demo app, 6 of them in a real browser.
+v0.7, working prototype. Everything above runs and is covered by 41 tests on the bundled demo app, 7 of them in a real browser.
 
 It has been run on a real product it does not control, [Actual Budget](https://github.com/actualbudget/actual) (2.5 lakh lines), three times over:
 

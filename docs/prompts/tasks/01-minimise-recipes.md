@@ -1,4 +1,6 @@
-# Task 01 — Minimise repro recipes
+# Task 01 — Minimise repro recipes (done in 0.7)
+
+**Done on 2026-12-12**: `src/crawler/minimise.js`, `tapgraph minimise`, test in `test/e2e.test.js`. Differences from the text below: results are stored in the graph as `minimal` keyed by what the error is; the replay is a mode of `explore()` instead of an extracted module; the demo's error ends at 11 steps, not 7 (the search stops at a recipe from which no single step can be dropped).
 
 Paste everything below into a fresh agent session opened at the repo root.
 

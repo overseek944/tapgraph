@@ -68,7 +68,7 @@ export function runMcp(opts = {}) {
     try { msg = JSON.parse(line); } catch { return; }
     const { id, method, params } = msg;
     if (id === undefined) return; // notification
-    if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'tapgraph', version: '0.6.0' } });
+    if (method === 'initialize') return reply(id, { protocolVersion: params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'tapgraph', version: '0.7.0' } });
     if (method === 'ping') return reply(id, {});
     if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ call, ...t }) => t) });
     if (method === 'tools/call') {

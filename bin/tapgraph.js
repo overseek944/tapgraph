@@ -26,6 +26,9 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
   tapgraph signoff <graph.json> --model expected-model.json [--changed changed.json] [--require changed=100,critical=100,high=50] [-o signoff.md]
       Sign-off sheet for a build: what changed and was tested again, critical journeys, high-risk sequences,
       what testers reported, who tested. Exits 1 when a required percentage is not met (a release gate).
+  tapgraph minimise <graph.json> --url <app> [--max-replays 150] [-o graph.json] [--storage-state .. --setup .. --reset-url ..]
+      Shorten the recipes of errors the crawler found: replays them with steps left out until only the
+      ones that matter remain. Reports and the HTML map then show the short recipe.
   tapgraph suggest <graph.json> [-n 8] [--max-steps 12] [-o charters.md]
       Test charters for manual QA: shortest walks through untested actions and sequences.
   tapgraph view <graph.json> [-o report.html] [--title "My app"] [--offline] [--model expected-model.json]
@@ -108,6 +111,14 @@ try {
   } else if (cmd === 'report') {
     const g = readJson(pos[0]);
     console.log(summaryText(g, analyze(g, { testedBy })));
+  } else if (cmd === 'minimise' || cmd === 'minimize') {
+    const { minimise } = await import('../src/crawler/minimise.js');
+    if (!pos[0] || !flags.url) throw new Error('minimise needs <graph.json> and --url <app>');
+    const g = readJson(pos[0]);
+    console.error(`Shortening the recipes of errors in ${pos[0]} against ${flags.url}`);
+    g.minimal = { ...(g.minimal || {}), ...(await minimise({ url: String(flags.url), graph: g, maxReplays: Number(flags['max-replays'] || 150), headless: !flags.headed, log: (m) => console.error(m),
+      session: { storageState: flags['storage-state'] || config.storageState, setup: flags.setup || config.setup, resetUrl: flags['reset-url'] || config.resetUrl, inputs: config.inputs, deny: config.deny } })) };
+    write(flags.o || pos[0], JSON.stringify(g));
   } else if (cmd === 'signoff') {
     const { compareExpected } = await import('../src/core/expected.js');
     const { signoff } = await import('../src/core/report.js');

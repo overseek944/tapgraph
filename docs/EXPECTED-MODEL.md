@@ -28,6 +28,7 @@ It is a **prior**, not evidence. Nothing in it counts as seen or tested until a 
       "routes": ["/basket"],         // optional: other URLs that show the same screen
       "source": ["src/pages/Cart.tsx:12"],   // the files it lives in; `tapgraph changed` uses this
       "when": null,                  // "narrow" or "wide" when this screen (or component, or touch point) exists in one layout only
+      // on a touch point, "kind": "shortcut" | "drag" | "swipe" | "hover" means the recorder cannot see it used: the tester gets a "Use it" tick box
       "roles": ["customer"], "guards": ["signed in"],
       "variants": ["empty", "with items", "with coupon"],
       "reads": ["cart.lines", "cart.coupon"],

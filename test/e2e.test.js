@@ -11,6 +11,7 @@ import { happyPath } from '../examples/demo-app/run-demo.js';
 import { explore, launchBrowser } from '../src/crawler/explore.js';
 import { buildGraph } from '../src/core/graph.js';
 import { analyze } from '../src/core/coverage.js';
+import { summaryText } from '../src/core/report.js';
 
 let canLaunch = true;
 try { await (await launchBrowser()).close(); } catch { canLaunch = false; }
@@ -46,6 +47,31 @@ test('crawler: explores the demo shop and reaches screens behind actions', opts,
     const tiny = await explore({ url, maxActions: 2, pairs: false, deepLinks: ['#/confirmation', '#/orders'] });
     const seen = new Set(Object.values(buildGraph([tiny]).states).map((s) => s.route));
     assert.ok(seen.has('#/confirmation') && seen.has('#/orders'), 'deep links were opened: ' + [...seen].join(', '));
+  } finally { server.close(); }
+});
+
+test('minimise: a 40-step crawler recipe for an error becomes the few presses that matter', { ...opts, timeout: 420000 }, async () => {
+  const { ddmin, minimise } = await import('../src/crawler/minimise.js');
+  // the search itself, without a browser: only 3 and 7 matter, in that order
+  let asked = 0;
+  const kept = await ddmin([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], async (r) => { asked++; return r.includes(3) && r.includes(7); });
+  assert.deepEqual(kept, [3, 7]);
+  assert.ok(asked < 40, `ddmin asked ${asked} times`);
+  assert.deepEqual(await ddmin([1, 2, 3, 4], async () => true, () => false), [1, 2, 3, 4], 'no budget, nothing removed');
+
+  const { server, url } = await startDemo(0);
+  try {
+    const trace = await explore({ url, maxActions: 200, inputs: { coupon: 'SAVE10' } });
+    const g = buildGraph([trace]);
+    const before = analyze(g).findings.find((f) => f.kind === 'js-error');
+    assert.ok(before && before.repro.length > 20, 'the crawler found the planted error the long way round');
+    g.minimal = await minimise({ url, graph: g, maxReplays: 120, session: { inputs: { coupon: 'SAVE10' } } });
+    const f = analyze(g).findings.find((x) => x.kind === 'js-error');
+    assert.ok(f.minimal, 'the finding carries its short recipe');
+    assert.equal(f.minimal.verifiedRuns, 2);
+    assert.ok(f.minimal.steps.length <= 12 && f.minimal.steps.length < before.repro.length / 2, `${before.repro.length} -> ${f.minimal.steps.length}`);
+    assert.equal(f.minimal.steps[f.minimal.steps.length - 1], g.transitions[before.repro[before.repro.length - 1]].label, 'the last press is kept');
+    assert.match(summaryText(g, analyze(g)), /shortest way to see it \(\d+ steps, replayed twice/);
   } finally { server.close(); }
 });
 

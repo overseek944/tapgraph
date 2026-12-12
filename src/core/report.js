@@ -37,7 +37,8 @@ export function summaryText(g, a) {
     '',
     `Findings (${a.findings.length})`,
     ...a.findings.map((f) => `  [${f.severity}] ${f.title}\n      ${f.detail}` +
-      (!f.repro ? '' : f.repro.length > 12 ? `\n      shortest recorded path: ${f.repro.length} steps (listed in the HTML report)`
+      (f.minimal ? `\n      shortest way to see it (${f.minimal.steps.length} steps, replayed twice; the crawler needed ${f.minimal.from}): ${f.minimal.steps.join(' → ')}` : '') +
+      (!f.repro || f.minimal ? '' : f.repro.length > 12 ? `\n      shortest recorded path: ${f.repro.length} steps (listed in the HTML report)`
         : `\n      shortest recorded path: ${f.repro.map((id) => verb(g.transitions[id])).join(' → ')}`)),
   ];
   return L.join('\n');

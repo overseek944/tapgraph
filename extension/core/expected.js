@@ -442,6 +442,10 @@ export function allPairs(factors) {
   return rows;
 }
 
+/** Shortcuts, drags, swipes and hovers are used without a press the recorder could see: the tester ticks them. */
+export const byHand = (tp) => /shortcut|drag|gesture|swipe|hover/i.test(tp.kind || '');
+const USE_IT = 'Use it';
+const useId = (o, tp) => `probe:${o.id}:${tp._loose}${tp.dialog ? '@' + loose(tp.dialog) : ''}:${loose(USE_IT)}`;
 const REPEAT_PROBE = { try: 'Press it twice quickly', expect: 'It happens once. A second record, a second request or an error is the bug.' };
 
 /**
@@ -456,7 +460,7 @@ export function manualPlan(idx) {
   for (const o of idx.owners) {
     const groups = new Map();
     for (const tp of o.tps) {
-      const list = [...(tp.probes || []), ...(tp.repeat ? [{ ...REPEAT_PROBE, why: typeof tp.repeat === 'string' ? tp.repeat : 'the code does not block a second press while the first is still running' }] : [])];
+      const list = [...(byHand(tp) ? [{ try: USE_IT, expect: tp.does || '', why: `the recorder sees presses and typing, not a ${String(tp.kind).toLowerCase()}: tick it when you have used it` }] : []), ...(tp.probes || []), ...(tp.repeat ? [{ ...REPEAT_PROBE, why: typeof tp.repeat === 'string' ? tp.repeat : 'the code does not block a second press while the first is still running' }] : [])];
       const seen = new Set();
       for (const pr of list) {
         const id = `probe:${o.id}:${tp._loose}${tp.dialog ? '@' + loose(tp.dialog) : ''}:${loose(pr.try).slice(0, 60)}`;
@@ -597,8 +601,11 @@ export function compareExpected(graphs, model, opts = {}) {
     for (const x of w.typed || []) for (const { tp, owner } of idx.touched(x.label, g.states[x.state])) { const k = tk(owner, tp); if (!done.has(k)) done.set(k, new Set()); done.get(k).add((w.role || '').toLowerCase()); if (isFresh(w)) freshDone.add(k); }
   }
   const rolesFor = (owner) => (owner.kind === 'screen' && owner.roles.length ? owner.roles : ['']);
+  const tickedIds = new Set(graphs.flatMap((g) => (g.checks || []).filter((c) => by.includes(c.source)).map((c) => c.id)));
   const describe = (owner) => owner.tps.map((tp) => {
-    const k = tk(owner, tp); const roles = rolesFor(owner); const d = done.get(k);
+    const k = tk(owner, tp); const roles = rolesFor(owner);
+    // a shortcut or a drag counts once the tester has ticked "Use it"
+    const d = done.get(k) || (byHand(tp) && tickedIds.has(useId(owner, tp)) ? new Set(roles.map((r) => r.toLowerCase())) : undefined);
     return { name: tp.name, pattern: tp.pattern, dialog: tp.dialog, when: tp.when || owner.when || null, ...(chOwners.has(owner.id) ? { changed: true, retested: freshDone.has(k) } : {}), does: tp.does, seen: acts.has(k) || !!d, tested: !!d, roles, doneRoles: roles.filter((r) => d && (r === '' || d.has(r.toLowerCase()))) };
   });
   const screens = idx.owners.filter((o) => o.kind === 'screen').map((o) => ({ id: o.id, name: o.name, route: idx.byId.get(o.id)._route, seen: seenScreens.has(o.id), tested: testedScreens.has(o.id), touchpoints: describe(o) }));

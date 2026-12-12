@@ -78,6 +78,11 @@ export function analyze(g, opts = {}) {
       repro: shortest([v.transitions.map((id) => g.transitions[id]).sort((a, b) => a.count - b.count)[0]], 'repro'), // the rarest outcome
     });
   }
+  // recipes shortened by `tapgraph minimise` (stored in the graph, keyed by what the finding is)
+  if (g.minimal) for (const f of findings) {
+    const id = f.kind === 'js-error' ? 'js-error|' + f.title : `${f.kind}|${g.transitions[f.transitions[0]]?.key}|${f.detail}`;
+    if (g.minimal[id] && !g.minimal[id].flaky) f.minimal = g.minimal[id];
+  }
   const observed = new Set(ts.map((t) => t.from + '|' + t.key));
   const untried = [];
   for (const s of Object.values(g.states)) {

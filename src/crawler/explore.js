@@ -37,7 +37,7 @@ const defaultValue = (el, inputs) => {
 
 /**
  * @param {{url:string, maxActions?:number, pairs?:boolean, back?:boolean, headless?:boolean, config?:any,
- *          deny?:string, settleMs?:number, deepLinks?:string[], storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
+ *          deny?:string, settleMs?:number, deepLinks?:string[], replay?:string[], browser?:any, storageState?:string, setup?:string, resetUrl?:string, role?:string, inputs?:Record<string,string>, log?:(s:string)=>void}} opts
  */
 export async function explore(opts) {
   const { url, maxActions = 150, pairs = true, back = true, headless = true, inputs = {}, log = () => {} } = opts;
@@ -69,7 +69,8 @@ export async function explore(opts) {
 
   // Optional project hook: log in through the UI, seed data, dismiss a banner. Runs in every fresh session.
   const setupFn = opts.setup ? await import(pathToFileURL(resolve(opts.setup)).href).then((m) => m.setup || m.default) : null;
-  const browser = await launchBrowser({ headless });
+  // the minimiser replays many short recipes: it brings its own browser and gets it back open
+  const browser = opts.browser || await launchBrowser({ headless });
   /** @type {import('playwright-core').BrowserContext} */ let context;
   /** @type {import('playwright-core').Page} */ let page;
   /** @type {any} */ let cur;
@@ -229,9 +230,16 @@ export async function explore(opts) {
     return null;
   }
 
-  log(`Exploring ${url} (budget: ${maxActions} actions)`);
+  if (!opts.replay) log(`Exploring ${url} (budget: ${maxActions} actions)`);
   await reset();
   try {
+    if (opts.replay) {
+      // Replay mode: press exactly these keys from a fresh session, stop at the first one that is not there.
+      let done = 0;
+      for (const k of opts.replay) { if (!(await perform(k))) break; done++; }
+      trace.meta.replayed = done;
+      return trace;
+    }
     let phase = 1;
     let spins = 0;
     while (actions < maxActions && resets < maxActions && spins++ < maxActions * 6) {
@@ -277,7 +285,7 @@ export async function explore(opts) {
       await reset(target);
     }
   } finally {
-    await browser.close();
+    if (opts.browser) await context.close().catch(() => {}); else await browser.close();
   }
   log(`Done: ${known.size} states, ${actions} actions, ${resets} sessions`);
   return trace;

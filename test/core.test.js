@@ -470,6 +470,26 @@ test('code model on a real-shaped app: one click ticks one control, ".+" is not 
   assert.equal(st['arrive-first'], 'open', 'standing on a screen does not start a sequence');
 });
 
+test('shortcuts, drags and swipes: the recorder cannot see them, so the tester ticks them and they count', async () => {
+  const { manualPlan, indexModel, compareExpected } = await import('../src/core/expected.js');
+  const m = { version: 1, screens: [{ id: 'list', name: 'List', route: '/list', touchpoints: [
+    { name: 'Save' }, { name: 'Undo', kind: 'shortcut', does: 'Ctrl+Z takes back the last change' }, { name: 'Reorder rows', kind: 'drag' },
+  ] }] };
+  const plan = manualPlan(indexModel(m));
+  assert.deepEqual(plan.probes.map((p) => p.tp.name + ': ' + p.try), ['Undo: Use it', 'Reorder rows: Use it']);
+  assert.equal(plan.probes[0].expect, 'Ctrl+Z takes back the last change');
+  const tick = (ids) => [{ baseUrl: 'http://x', states: {}, transitions: {}, walks: [], checks: ids.map((id) => ({ id, source: 'manual' })) }];
+  const tp = (cmp, name) => cmp.screens[0].touchpoints.find((t) => t.name === name);
+  assert.equal(tp(compareExpected(tick([]), m), 'Undo').tested, false);
+  const after = compareExpected(tick([plan.probes[0].id]), m);
+  assert.equal(tp(after, 'Undo').tested, true, 'ticked: the shortcut counts as tested');
+  assert.equal(tp(after, 'Reorder rows').tested, false);
+  assert.equal(tp(after, 'Save').tested, false, 'an ordinary button is never ticked by hand');
+  // a crawler's tick would not count, like everything else a crawler does
+  const crawled = compareExpected([{ ...tick([])[0], checks: [{ id: plan.probes[0].id, source: 'crawler' }] }], m);
+  assert.equal(tp(crawled, 'Undo').tested, false);
+});
+
 test('probes and all-pairs combinations: generated from the model, ticked by the tester, counted as scenarios', async () => {
   const { allPairs, manualPlan, indexModel, compareExpected, validateModel } = await import('../src/core/expected.js');
   const { prepare, advise } = await import('../src/core/live.js');

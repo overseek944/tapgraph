@@ -171,3 +171,16 @@ Append-only. One section per working session: what was asked, what was built, wh
 - `tapgraph changed --since` against real git history on a large repo (the Actual clone is shallow; `--files` was used).
 - The team hub with real people on a real network; the token is the only protection and was tested on loopback.
 
+## Session 2, continued: after v0.6.0 (2026-12-12)
+
+Same brief ("make it more advanced"), same rule: let the real product say what is wrong.
+
+- **Data multiplied screens** (309 states for about 40 screens on Actual). Three general rules in `fingerprint.js`, no per-app settings: figures are data, chrome is recognised without its figures, controls that come and go are context. 309 → 55.
+- **Short recipes** (`tapgraph minimise`, task 01, open since v0.1). Replay mode in the crawler (`replay`, shared `browser`), `ddmin` in `src/crawler/minimise.js`. Demo: 43 steps → 11, about 80 replays, 2.5 minutes.
+- **Three units read again from scratch with the current playbook** (mobile budget, tags and tour, 17 modals), by fresh agents that were told not to look at the old parts. Old → new: touch points 38/42/89 → 32/40/62; with `options` 0 → 2/2/5; with things to try 0 → 6/9/15; `repeat` 0 → 0/0/2 (both with a file:line reason, and with reasons given for the controls that did not get it); `source` and `notRead` on everything. The drop in touch points is placeholders that the old read invented for controls whose code lives in another unit. Not one of the three agents set `when`: the playbook never mentioned it (it was only in `docs/EXPECTED-MODEL.md`). Their lists of what was unclear went into `agent/SETUP.md` as a section of cases: menus opened by a button, dialogs titled with data, controls drawn by a child from another unit, openers, rows, `when`, `kind`.
+- **Shortcuts, drags, swipes, hovers** (68 in the Actual model) could never be counted. They are now ticked by hand.
+
+**Verified**: 41 tests (34 core, 7 browser). Demo unchanged: 13 screens, both planted bugs. Version 0.7.0. Maps built before 0.7 must be rebuilt from their traces (`tapgraph build`): state ids changed.
+
+**Not done**: the three new parts were not merged into the Actual model (a full re-read with the corrected playbook is the honest next step, not a patchwork); `minimise` on a real product; the re-crawl with the lazy-page wait.
+

@@ -128,3 +128,9 @@ The map needs "Budget #31" to tell states apart. A person needs "Budget". The tw
 ### 2026-12-12 — What comes and goes is context, and figures are data
 A real budget app turned 40 screens into 309 states. Not because of anything exotic: amounts in cells, balances in the menu, a banner, a mode toggle. Asking every team to tune `ignore` and `collapse` for that would mean nobody gets a usable map on day one. Three rules now hold without configuration: a control whose whole name is a figure is data; site chrome is recognised without the figures in its labels; a control that is sometimes there and sometimes not on the same address, on several addresses, is context. The cost: at screen level, two states that differ only by such a control are one screen (they remain distinct for the crawler and in the fine graph). `floatSigs` and `numbersAreData` switch it off.
 
+### 2026-12-12 — Short recipes are found by replaying, and only kept if they hold twice
+`tapgraph minimise` replays an error's recipe from a fresh session with pieces left out (delta debugging) and keeps what still ends in the same error. The last press always stays: it is the one that shows the error. A shortened recipe is confirmed twice; if it fails either time the long recorded one is kept and nothing is shown as "shortest". The result lives in the graph file (`minimal`, keyed by what the error is, not by transition ids) so it survives a rebuild from the same traces. It is a crawler feature: it presses things, so it never runs in a tester's browser.
+
+### 2026-12-12 — What the recorder cannot see, the tester ticks
+A shortcut, a drag, a swipe and a hover leave no press to record, so such a touch point could never become "tested" and the total could never reach 100%. Touch points of those kinds now get a "Use it" tick box next to the things to try, and count once ticked. A tick is the tester's word; the report says so by listing them among the hand-ticked scenarios.
+
