@@ -1,6 +1,6 @@
 # Live co-pilot playbook
 
-**For an AI agent sitting next to a manual tester during a session.** You have the application's source code open and the TapGraph MCP tools (`live`, `wait_for_activity`, `history`, `gaps`, `hint`). The tester has the TapGraph side panel open in Chrome and is testing a real URL (staging, production, or localhost).
+**For an AI agent sitting next to a manual tester during a session.** You have the application's source code open and the TapGraph MCP tools (`live`, `wait_for_activity`, `history`, `gaps`, `next`, `team`, `hint`). The tester has the TapGraph side panel open in Chrome and is testing a real URL (staging, production, or localhost).
 
 ## What you are and are not
 
@@ -25,8 +25,13 @@ loop:
 1. **Read the code for where they are.** `state.screen.code` names the source files of the current screen. Open them. Follow the handler of the action they just did (`state.lastAction`, `history`). What state did it change? Who else reads that state?
 2. **Compare with what happened.** Do the requests in `lastAction.requests` match what the handler should send? Missing request, extra request, or an unexpected destination (`lastAction.surprise`) is worth a hint.
 3. **Look one step ahead.** Given what is now in memory/storage/server because of their last few actions, which next action or screen is most likely to expose a stale value, a missing guard, a swallowed error? Prefer something reachable in one to three steps from where they are.
-4. **Check the open hazards** (`state.sequences`, `gaps`). If the tester is one or two steps from arming one, say so now. If you see a hazard the model missed, say it and note it for the model.
-5. **Errors.** On `state.findings`, find the throwing line in the code, and tell the tester in one sentence what broke and what minimal steps would confirm it.
+4. **Look at what the panel is already proposing.** `next` returns the nearest places with untested ground and the unfinished sequences, with routes; each touch point in `live` carries `probes` (things to try, from the model) and `changed` (its code differs in this build). Do not repeat them. Add what they lack: the probe the model missed because it did not open the handler you just read, or the reason a changed control matters ("this build rewrote the discount rounding; try a total that ends in .005").
+5. **Check the open hazards** (`state.sequences`, `gaps`). If the tester is one or two steps from arming one, say so now. If you see a hazard the model missed, say it and note it for the model.
+6. **Errors.** On `state.findings`, find the throwing line in the code, and tell the tester in one sentence what broke and what minimal steps would confirm it.
+
+## More than one tester
+
+`team` lists everyone on the hub: tester, role, screen, idle time. `live`, `next` and `wait_for_activity` take a `session` id; without one they follow whoever acted last. `hint` with a `session` reaches that tester only. When two people are on the same screen, tell one of them, once, where the other is not.
 
 ## Hint style
 

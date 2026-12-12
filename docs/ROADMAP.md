@@ -55,9 +55,25 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 - [x] `model check` warnings; step check at `setup done`; `setup show` / `setup list` for agents in parallel
 - [x] Licence (MIT), contributing guide, code of conduct, security policy, issue and PR templates; 31 tests
 
+## Done (v0.6, 2026-12-12): proof on the real product, and guidance
+
+- [x] Hazard check: 11 risky sequences written from code tried in the running Actual Budget, all 11 as described (`docs/trials/2026-12-12-hazard-check.md`)
+- [x] Things to try on single controls (`probes`, `repeat`) and all-pairs value combinations (`options`, `form`), ticked by the tester
+- [x] Where next: nearest untested ground and unfinished sequences with routes; Guide me; MCP `next`
+- [x] Layouts (`when`, `app.narrowBelow`, window width in snapshots); dialogs recognised by content when the title differs
+- [x] Changed in this build (`tapgraph changed`), re-test accounting, sign-off sheet and release gate (`tapgraph signoff`)
+- [x] Report a bug from the panel: steps, requests, errors, code facts, screenshot, replayable session; reported bugs warn the next tester
+- [x] Team hub: several testers on one hub, who is where, per-tester hints, token for network use; MCP `team`
+- [x] Crawler opens the model's addresses directly (`--model`, `--deep-links`)
+- [x] `needs` on journeys and hazards; `notRead` accounting (`setup status`, `setup notread`)
+- [x] Matching 20x faster; panel shortened; plain screen names for testers; 38 tests
+
 ## Next
 
-00. [ ] **Find out how many hazards are real** (`tasks/05-verify-hazards.md`). 174 were written for Actual Budget and none was tried. Does not need the owner.
+
+00. [x] **Find out how many hazards are real** (`tasks/05-verify-hazards.md`). Done in v0.6 for 11 of the 26 sampled; all 11 real. The 15 not tried need two users, a linked bank, the desktop build or long scripted setups.
+00a. [ ] **Data that changes between sessions blows up the map** (`tasks/06-stable-states.md`). On Actual's demo budget 30 real screens became 309 states. Needs per-app `ignore`/`collapse` suggestions computed from the traces, not hand tuning.
+00b. [ ] **Re-read with the current playbook.** The Actual model predates `source`, `when`, `needs`, `notRead` and probes (12 of 95 units have probes). A full re-read would show what the playbook produces today.
 
 0. [ ] **First real session** (`tasks/04-first-real-session.md`). Run the code setup on a real, large codebase; crawl its staging; one tester + Claude Code for an hour. Everything else is guesswork until this is done. Needs the owner.
 
@@ -65,7 +81,7 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 2. [ ] *(superseded by item 0)* **Try it on a real app and fix what breaks** (`tasks/02-real-app-trial.md`). Everything so far is validated on a 9-screen demo. Expect to adjust state abstraction defaults, login handling, and crawl budget. Write down every tuning step.
 3. [x] **Auth and setup hooks** (`tasks/03-session-setup.md`). Done in v0.4, except per-role identity in the fine graph. Start crawls logged in (Playwright `storageState`), run a reset hook between sessions (URL or script) so server state does not leak, per-role crawls.
 4. [ ] **Manual-session quality**: detect typed URLs and reloads as their own actions; pause/resume; show the tester live "new ground covered" feedback in the extension popup; label a trace with a ticket.
-5. [ ] **Charter runner mode in the extension**: load `charters.json`, show the next step as an overlay, tick steps as the tester performs them, flag "did not land where expected" in one click.
+5. [x] *(done differently in v0.6: Where next and Guide me)* **Charter runner mode in the extension**: load `charters.json`, show the next step as an overlay, tick steps as the tester performs them, flag "did not land where expected" in one click.
 6. [ ] **Diff in the viewer**: load a baseline graph, colour new/changed/removed screens and actions, and rank charters toward what changed in this build.
 7. [~] **CI**: this repo's own tests run in GitHub Actions (v0.4). Still open for adopters: `tapgraph crawl` + `build` + `diff` against the main-branch graph on every PR; fail on new JS-error or failed-request findings; publish the HTML map as an artifact.
 
@@ -75,12 +91,12 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 8. [ ] **Agent turns**: let the agent (or the built-in explorer) take the next N untested actions in the tester's own tab, visibly, pausable, stopping whenever a login or a judgement is needed. Deny list and tester confirmation required.
 9. [x] **Code model in the HTML report.** Done in v0.4 (`tapgraph view --model`).
 10. [~] **Model refresh after code changes.** Re-queueing only changed units is done. Still open: show testers "changed in this build" first.
-11. [ ] **Session list in the side panel** (today only the current session is shown; older ones stay in storage until cleared).
+11. [ ] **Session list in the side panel** (a shared hub now keeps every session; the panel itself still shows one) (today only the current session is shown; older ones stay in storage until cleared).
 
-12. [ ] **Alternatives in the model**: say that two components are the same controls in another layout or behind a flag (wide/narrow, old/new sidebar), so one click does not tick both, and let the tester's window width pick. Today `model check` only counts them.
-13. [ ] **`notRead` accounting**: `setup status` should total what the agents admit they did not read, by unit and by lines.
+12. [~] **Alternatives in the model**: layouts are done in v0.6 (`when`, window width). Still open: alternatives behind a feature flag (old/new sidebar), which the recorder cannot see.
+13. [x] **`notRead` accounting.** Done in v0.6 (entries, not lines).
 14. [ ] **Fewer, better variants**: merge variants that are the same situation in different words; cap per screen at setup.
-15. [ ] **Readable state labels** when two states of one screen differ only by data ("Budget [0]").
+15. [x] **Readable state labels.** Done in v0.6: testers see the screen's name; a distinguishing control must have a real name.
 
 ## Later
 
@@ -96,8 +112,9 @@ Ordered. Do the top unchecked item unless the owner says otherwise. Each open it
 
 ## Open questions for the owner
 
-- When to make the repository public. It is ready for it (licence, contributor files, CI); it stays private until the owner says so.
-- The licence was set to MIT without asking, as the most common choice for developer tools. Say so if Apache-2.0 is preferred; nothing depends on it yet.
+- **A security-relevant defect in Actual Budget was reproduced** during the hazard check. Its details are not in this repository's current tree; they were handed over separately. Report it to the maintainers privately, or rewrite this repository's history (commit `b4399be` contains the original text), **before making this repository public**.
+- Whether to report the other confirmed defects upstream. Nothing was sent from this project.
+- When to make the repository public. It is ready for it otherwise (licence, contributor files, CI).
+- The licence was set to MIT without asking. Say so if Apache-2.0 is preferred.
 - The public name: `tapgraph` should be checked against npm and trademarks before publishing.
-- Whether to report upstream anything that `tasks/05` confirms as a real bug in Actual Budget. This project has opened no issue or PR there.
-- Should manual traces be attributable to individual testers in reports, or anonymous?
+- Should manual traces be attributable to individual testers in reports? The sign-off sheet now names testers when they enter a name.

@@ -136,3 +136,38 @@ Append-only. One section per working session: what was asked, what was built, wh
 - That the model covers the code. Agents skimmed part of what they were given and this run has no record of which parts.
 - Any hazard. All 174 are hypotheses from reading.
 - A human tester, a Claude Code session as the co-pilot, the mobile layout, roles, a sync server.
+
+## Session 2 — 2026-12-12 — v0.6, proof and guidance
+
+**Asked**: "can you make it more advanced... work till 10 more hours..."
+
+**Reading taken**: see `00-original-brief.md`, message 7.
+
+**Done**
+
+1. **Hazard check** (`docs/trials/2026-12-12-hazard-check.md`). Wrote Playwright scripts against the published build of Actual Budget and its own sync server. 11 hazards tried, 11 as described, 9 look like defects, one security-relevant (withheld from the repository, handed to the owner). 7 probes tried, 5 as predicted.
+2. **New scenario kinds**: probes, `repeat`, all-pairs combinations, `needs`.
+3. **Where next / Guide me** (`src/core/guide.js`), MCP `next`.
+4. **Layouts and dialogs**: `when`, `app.narrowBelow`, window width in snapshots; dialogs by content.
+5. **Per build**: `tapgraph changed`, re-test accounting, `tapgraph signoff`.
+6. **Bug reports from the panel**, and reported bugs in the team map.
+7. **Team hub** with a token; MCP `team`.
+8. **Crawler deep links** from the model.
+9. **Second pass by agents** over 12 units of Actual (573 probes, 151 combinations) and a second full session on the server-backed app (`docs/trials/2026-12-12-v06-on-actual.md`).
+
+**Wrong turns**
+
+- Dialog titles compared by "one contains the other": a picker titled "Account" claimed the "Create Local Account" dialog. Found only on the real product.
+- The first combination grouping (everything optioned on one screen) was right for the demo's checkout form and absurd for a settings page.
+- Letting the hub's live result spread the advice over a field called `session` silently replaced the session identity. An old bug, found when a second tester was added.
+- The panel had grown to 7,400 px on the real model. Every feature added a section; nobody had looked at the whole thing on real data until the screenshot.
+
+**Verified**: 38 tests (32 core, 6 browser). The demo still finds both planted bugs. On Actual: the session in the second-run write-up.
+
+**Not verified**
+
+- A human tester. Claude Code as the co-pilot.
+- 163 of the 174 hazards. 566 of the 573 probes.
+- `tapgraph changed --since` against real git history on a large repo (the Actual clone is shallow; `--files` was used).
+- The team hub with real people on a real network; the token is the only protection and was tested on loopback.
+

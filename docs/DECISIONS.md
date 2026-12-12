@@ -104,3 +104,24 @@ A merged model from fifty agents is never clean. Errors are kept for what makes 
 ### 2026-12-11 — MIT licence, chosen without asking
 The owner said to keep the repository ready to be made public and not to ask questions. MIT is the least surprising choice for a developer tool and the easiest to change before the first public release. Listed under open questions in the roadmap.
 
+### 2026-12-12 — Things only a person can tick are scenarios too
+Probes, combinations and variants cannot be recognised from a recording, because field values are never recorded and never will be. They count toward "scenarios covered" anyway, ticked by the tester. The alternative, leaving them out of the number, would make 100% reachable without anyone having typed a wrong value into a form.
+
+### 2026-12-12 — Combinations are all pairs within a form, nothing wider
+"All permutations and combinations" was the owner's phrase. Exhaustive combinations double with every switch. All-pairs is the standard cut, and it is applied only where controls are submitted together (a dialog, a component, a declared form). Fourteen settings on one page are not a form; pairing them produced a 36-row table nobody could use, seen on the real product within an hour of building it.
+
+### 2026-12-12 — A dialog the model does not know matches nothing
+On the real product a dialog's title changed with the mode, nothing in it matched, and a field called "Balance:" was credited to the budget table behind the dialog. Recognising the dialog by its contents fixes the common case. For the rest: no credit. Wrong credit tells a tester something is done; no credit only costs a second look.
+
+### 2026-12-12 — "Changed in this build" does not rewrite coverage
+A control tested last month and changed today is both: tested, and owed a re-test. Two numbers, side by side. Folding them into one would either hide the regression risk or throw away history.
+
+### 2026-12-12 — The hub can serve a team, but only with a token
+A hub on the network carries everyone's sessions: screens, control names, request paths. It refuses to listen beyond this machine without a shared token. A token is not user accounts; anyone holding it sees everything on that hub, and the guide says so.
+
+### 2026-12-12 — A security-relevant finding in someone else's product is not written up here
+The hazard check reproduced one. The repository may become public at any time, so its description was removed from the current tree and handed to the owner privately, with a note that the history still has the original hazard text. Reporting upstream is the owner's decision; this project sent nothing.
+
+### 2026-12-12 — Testers see screen names, the map keeps its own
+The map needs "Budget #31" to tell states apart. A person needs "Budget". The two are separate fields now; nothing in the panel, the guide or a bug report shows the map's suffix.
+

@@ -41,6 +41,8 @@ It reports facts only. It has no notion of "state".
     { "t": "error", "message": "..." },
     { "t": "dialog", "message": "alert: ..." },
     { "t": "reset" }                      // a fresh start: the crawler began a new session, or the tester pressed Return here
+    { "t": "check", "id": "probe:cart:coupon code:apply an unknown code" },   // the tester ticked a probe or a combination
+    { "t": "bug", "title": "Total is wrong after removing the coupon" },   // the tester reported a bug from the side panel
   ] }
 ```
 
@@ -113,7 +115,26 @@ Format and matching rules: `docs/EXPECTED-MODEL.md`.
 
 State ids must be identical in Node and in the browser, so `src/core` uses its own small hash (`hash.js`) and no Node APIs. `extension/core/` is a synced copy (`npm run sync:extension`; a test fails when stale).
 
+## Where next (`src/core/guide.js`)
+
+`nextUp(ctx, cmp, here)` ranks what is still open by how far it is from the tester. Routes come from the team map first (a breadth-first search over recorded transitions from the current state), then from the code model's own navigation (`goesTo` on touch points) for places nobody has reached; the second kind is marked `fromCode`. Open work is gathered per place: untested touch points, things to try, combinations, variants, and controls changed in this build (which come first). Controls of dialogs that open from more than five screens are reported once as `shared`; work that exists only in the other layout as `otherLayout`. `placeName` gives the name a tester reads for a state (no map-internal suffixes; the code model's name where the page has none).
+
+## Scenarios ticked by hand (`manualPlan` in `src/core/expected.js`)
+
+Field values are never recorded, so three kinds of scenario cannot be recognised from a recording and are ticked by the tester (`check` and `variant` events in the trace): screen variants, **probes** (written per control by the setup agent from the code behind it; `repeat` adds "press it twice quickly"), and **combinations** (`allPairs` over the `options` of the controls of one form, greedy, deterministic). A form is a dialog, a shared component, or controls tied with `form`; a loose control on a page gets each value once.
+
+## Layouts and dialogs
+
+Every snapshot carries the window width; a state keeps the width it was first seen at. With `app.narrowBelow` in the model and `when: narrow|wide` on screens, components, touch points or a whole part, `screensFor(state)` and `touched(label, state)` only consider what exists in that layout. While a dialog is open only its controls can match: the dialog is found by title (equal or nearly) or, when the title is not one the model knows, by which dialog's controls cover most of what is on screen (`dialogGroups`). A dialog the model does not have matches nothing.
+
+## Changed in this build (`src/setup/changed.js`)
+
+`tapgraph changed --since <ref>`: `git diff --name-only` → the setup units that contain those files → the screens and components those units' parts describe (only the ones whose `source` cites a changed file, when they name sources) plus every hazard whose `source` cites one. `compareExpected(…, {changed})` then reports those controls as `changed` and `retested` (pressed in a session that started after the list was made), without rewriting ordinary coverage. `signoff` (`src/core/report.js`) turns that, the critical journeys, the high-risk sequences, reported bugs and the list of testers into one sheet and a release gate.
+
 ## Side panel (`extension/panel.js`) and hub (`src/server/`)
+
+The hub keeps every session that posts to it. `/team` lists who is testing and where, and for one session the controls on its current screen that teammates already pressed. `/gaps` and `/next` count everyone testing right now. It listens on this machine only, unless started with `--host` and `--token`; then every request needs the token.
+
 
 - The service worker stores every event under its own key and, if a hub URL is set, mirrors it to `tapgraph serve`.
 - The panel re-runs `advise` on every storage change and asks the page agent to outline untested touch points.

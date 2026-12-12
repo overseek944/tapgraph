@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TapGraph Co-pilot",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Sits beside a manual tester: records what they do and what the app does back, shows what is untested on the current screen, and which sequences to try next. Nothing typed into fields is captured.",
   "permissions": ["storage", "unlimitedStorage", "tabs", "sidePanel"],
   "host_permissions": ["<all_urls>"],

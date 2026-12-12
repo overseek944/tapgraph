@@ -79,3 +79,14 @@ Asked whether it will work smoothly on 5 to 10 lakh lines of very complicated en
 - **Fix what breaks and write down what is still wrong.** The trial is the test of the tool, not a demo of it.
 - **The repository stays private, but must be ready to be made public on any day**: licence, contributing guide, code of conduct, security policy, issue and PR templates, CI, no secrets, no sandbox paths.
 - **Do not ask for anything; report once, at the end.**
+
+## Message 7 (2026-12-12), verbatim
+
+> can you make it more advanced... work till 10 more hours...
+
+### How this was read
+
+- No new direction, so the direction stays: live help for manual testers, a finite list that can reach 100%, journeys and steps noted, never replacing the tester.
+- "More advanced" was taken as, in this order: (1) find out whether what the tool already says is true, on the real product; (2) answer "what now?" for the tester, not only "what is here"; (3) the combinations the owner asked for in message 4, done as all-pairs; (4) what a team and a release need: changed-in-this-build, sign-off, several testers on one hub; (5) fix whatever the next real run breaks.
+- Work alone, ask nothing, report once.
+
