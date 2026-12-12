@@ -2,7 +2,7 @@
 
 Date: 2026-12-12. Follows [the Actual Budget trial](2026-12-11-actual-budget.md), which ended with 174 hazards that nobody had tried. This is task `docs/prompts/tasks/05-verify-hazards.md`.
 
-**Result.** Every hazard that could be set up was real. 11 were tried in the running app and **all 11 behaved as the hazard said**. 9 of those look like defects, 2 are real behaviour that the product may intend. One attempt could not be driven through the UI in the time given. 14 were not tried because the setup was not available (multi-user sign-in, a linked bank, the desktop build, two tabs in sync).
+**Result.** Every hazard that could be set up was real. 11 were tried in the running app and **all 11 behaved as the hazard said**. 9 of those look like defects, 2 are real behaviour that the product may intend. One more attempt could not be driven through the UI. 14 were not tried: 8 need a setup that was not available (multi-user sign-in, a linked bank, the desktop build, two tabs in sync), 6 need a long scripted setup.
 
 That is a small sample, chosen partly by what could be set up, and the high-risk ones are probably the best ones. It does not show that all 174 are real. It does show that the code-reading pass is not producing noise.
 
@@ -38,20 +38,21 @@ Failures were injected only at the network edge of the test browser (one request
 | Pressing Create twice makes two accounts with the same name | yes | **Defect.** Two quick clicks: two accounts "Twice", 10.00 each. |
 | Reloading the narrow payee edit page bounces to the list | yes | **Defect.** Reload of `/payees/<id>` at 480 px lands on the payee list. |
 | Turning Currency support off permanently clears the default currency | yes | **Defect or intended data loss.** USD set; flag off, on: "None". |
+| Deleted tag still present in transaction notes, then re-created blank | yes | **Defect or quirk.** `#groceries` had its own colour; after Delete and "Discover new tags" it is back with the default colour. |
 | Hold with nothing left to budget does nothing and says nothing | attempted | **Could not drive it**: the script never got the To Budget menu to open. Says nothing about the hazard. |
-| Full-screen "Loading…" can get stuck; stale bank callback; rule prefill after Back; collapse state after a drag; page moves between URLs; create schedules after close; automatic backup erases the original; export after report delete; saved-filter stale name; deleted tag in notes; register not refetched | no | not tried: 4 need a setup that was not available (bank, desktop build, two synced tabs, forced storage failure), 7 only for lack of time |
+| Full-screen "Loading…" can get stuck; stale bank callback; rule prefill after Back; collapse state after a drag; page moves between URLs; create schedules after close; automatic backup erases the original; export after report delete; saved-filter stale name; register not refetched | no | not tried: 4 need a setup that was not available (bank, desktop build, two synced tabs, forced storage failure), 6 were left out because each needs a long scripted setup |
 
 ## Totals
 
 | | High (11) | Medium sample (15) |
 | --- | --- | --- |
 | Cited code matches the claim | 11 of 11 | 4 of 4 read |
-| Tried in the running app | 7 | 4 |
-| Behaved as the hazard said | 7 | 3 |
+| Tried in the running app | 7 | 5 |
+| Behaved as the hazard said | 7 | 4 |
 | Attempt failed for reasons unrelated to the hazard | 0 | 1 |
-| Not tried | 4 | 11 |
+| Not tried | 4 | 10 |
 
-Of the 10 that reproduced: 8 defects, 2 real behaviours that may be intended.
+Of the 11 that reproduced: 9 defects (one of them arguably a quirk), 2 real behaviours that may be intended.
 
 ## Second pass: things to try on single controls
 

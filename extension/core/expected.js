@@ -332,6 +332,8 @@ export function lintModel(model, only) {
   const twins = new Map();
   for (const [sid, list] of idx.onScreen) { const seen = new Map(); for (const x of list) { const k = x.tp._loose + '\u0001' + (x.tp.dialog || '') + '\u0001' + (x.tp.when || x.owner.when || ''); seen.set(k, (seen.get(k) || new Set()).add(x.owner.id)); } for (const [k, os] of seen) if (os.size > 1) twins.set(k + [...os].sort().join(), `"${k.split('\u0001')[0]}" in ${[...os].sort().join(', ')}`); }
   if (twins.size) out.push(`${twins.size} touch-point names exist in more than one place on the same screen, so one click counts for each of them: ${[...twins.values()].slice(0, 5).join('; ')}${twins.size > 5 ? '; ...' : ''}`);
+  const many = idx.screens.filter((s) => (s.variants || []).length > 8).sort((a, b) => b.variants.length - a.variants.length);
+  if (many.length) out.push(`${many.length} screens list more than 8 variants (${many.slice(0, 3).map((s) => `${s.id}: ${s.variants.length}`).join(', ')}). Each one is a scenario a person ticks by hand; keep the situations in which a tester can do or see something different`);
   const byRoute = new Map();
   for (const s of idx.screens) for (const r of new Set(s._routes)) byRoute.set(r, [...(byRoute.get(r) || []), s.id]);
   const whens = (ids) => ids.map((id) => layoutWord(idx.byId.get(id).when));

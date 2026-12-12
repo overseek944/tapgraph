@@ -71,7 +71,7 @@ export function buildGraph(traces, config = {}) {
     let walk = /** @type {any} */ (null);
     const role = trace.meta?.role || '';
     const startWalk = (entry, full) => {
-      walk = { trace: trace.id, source, role, at: trace.startedAt || null, entry, steps: [] };
+      walk = { trace: trace.id, source, role, tester: trace.meta?.tester || null, build: trace.meta?.build || null, at: trace.startedAt || null, entry, steps: [] };
       if (!g.entries.includes(entry)) g.entries.push(entry);
       if (full && !g.fine.entries.includes(full)) g.fine.entries.push(full);
     };
@@ -204,9 +204,11 @@ function disambiguateLabels(states, globalKeys, incoming = new Map()) {
     group.forEach((s, i) => {
       const others = group.filter((o) => o !== s);
       const rank = (a) => (a.region === 'main' ? 0 : 2) + (a.role === 'textbox' ? 1 : 0);
+      // a name a person would recognise: "[Delete]" tells two screens apart, "[0]" or "[12.50]" does not
+      const wordy = (t) => /\p{L}{3}/u.test(String(t || ''));
       const unique = [...s.actions].sort((a, b) => rank(a) - rank(b))
-        .find((a) => a.region === 'main' && !globalKeys.has(a.key) && others.every((o) => !o.actions.some((b) => b.key === a.key)));
-      const lost = !unique && s.keys.find((k) => others.every((o) => !o.keys.includes(k)));
+        .find((a) => a.region === 'main' && wordy(a.label) && !globalKeys.has(a.key) && others.every((o) => !o.actions.some((b) => b.key === a.key)));
+      const lost = !unique && s.keys.find((k) => wordy(k.split('|').slice(1).join(' ')) && others.every((o) => !o.keys.includes(k)));
       s._suffix = unique ? ` [${unique.label.slice(0, 28)}]` : lost ? ` [${lost.split('|').slice(1).join(' ').slice(0, 28)}]` : null;
       s._i = i;
     });

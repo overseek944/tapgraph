@@ -23,6 +23,9 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
       Merge traces (crawl, manual recordings, Playwright runs) into one graph.
   tapgraph report <graph.json>
       Coverage numbers and findings.
+  tapgraph signoff <graph.json> --model expected-model.json [--changed changed.json] [--require changed=100,critical=100,high=50] [-o signoff.md]
+      Sign-off sheet for a build: what changed and was tested again, critical journeys, high-risk sequences,
+      what testers reported, who tested. Exits 1 when a required percentage is not met (a release gate).
   tapgraph suggest <graph.json> [-n 8] [--max-steps 12] [-o charters.md]
       Test charters for manual QA: shortest walks through untested actions and sequences.
   tapgraph view <graph.json> [-o report.html] [--title "My app"] [--offline] [--model expected-model.json]
@@ -45,7 +48,7 @@ const HELP = `tapgraph — map an app's UI flows from the outside and show QA wh
   Codebase setup (see agent/SETUP.md)
   tapgraph code-scan <repo-dir> [--max-unit-loc 4000] [--reset]
       Inventory the codebase and cut it into units an agent can read; writes <repo>/.tapgraph/setup/.
-  tapgraph setup status|next|show <unit-id>|list [pending|done]|done <unit-id>|screens [filter] [--dir <repo-dir>]
+  tapgraph setup status|next|show <unit-id>|list [pending|done]|notread|done <unit-id>|screens [filter] [--dir <repo-dir>]
       Work queue for the setup agent. Resumable: stop and continue any time.
   tapgraph model merge <part.json...> -o expected-model.json
   tapgraph model check <expected-model.json>
@@ -105,6 +108,16 @@ try {
   } else if (cmd === 'report') {
     const g = readJson(pos[0]);
     console.log(summaryText(g, analyze(g, { testedBy })));
+  } else if (cmd === 'signoff') {
+    const { compareExpected } = await import('../src/core/expected.js');
+    const { signoff } = await import('../src/core/report.js');
+    if (!flags.model) throw new Error('signoff needs --model expected-model.json');
+    const g = readJson(pos[0]);
+    const changed = flags.changed ? readJson(flags.changed) : undefined;
+    const rules = Object.fromEntries(String(flags.require === true || !flags.require ? '' : flags.require).split(',').filter(Boolean).map((kv) => { const [k, v] = kv.split('='); return [k.trim(), Number(v)]; }));
+    const out = signoff(g, compareExpected([g], readJson(flags.model), { testedBy, changed }), analyze(g, { testedBy }), { ...rules, ...(changed?.at ? { since: changed.at } : {}) });
+    if (flags.o) write(flags.o, out.markdown); else console.log(out.markdown);
+    if (!out.ready) process.exitCode = 1;   // usable as a release gate
   } else if (cmd === 'suggest') {
     const g = readJson(pos[0]);
     const md = chartersMarkdown(g, suggest(g, analyze(g, { testedBy }), { max: Number(flags.n || 8), maxSteps: Number(flags['max-steps'] || 12) }));
@@ -196,6 +209,11 @@ try {
       const full = inv.units.find((x) => x.id === pos[1]);
       if (!full) throw new Error('unknown unit ' + pos[1]);
       console.log(JSON.stringify({ stage: 1, unit: full.id, kind: full.kind, path: full.path, loc: full.loc, writePartTo: `.tapgraph/setup/parts/${full.id}.json`, files: full.files, routeCandidates: inv.routes.filter((r) => full.files.includes(r.file)) }, null, 1));
+    } else if (pos[0] === 'notread') {
+      for (const f of readdirSync(join(dir, 'parts')).filter((x) => x.endsWith('.json')).sort()) {
+        const nr = readJson(join(dir, 'parts', f)).notRead || [];
+        if (nr.length) console.log(`${f.replace(/\.json$/, '')}\n  - ` + nr.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n  - '));
+      }
     } else if (pos[0] === 'list') {
       for (const u of q.units) if (!pos[1] || u.status === pos[1]) console.log(`${u.id}\t${u.kind}\t${u.loc}\t${u.status}`);
       if (Array.isArray(q.cross)) for (const c of q.cross) if (!pos[1] || c.status === pos[1]) console.log(`${c.id}\tcross\t0\t${c.status}`);
@@ -233,6 +251,11 @@ try {
       const done = q.units.filter((u) => u.status === 'done');
       console.log(`stage 1: ${done.length}/${q.units.length} units read (${done.reduce((a, u) => a + u.loc, 0).toLocaleString()} of ${q.units.reduce((a, u) => a + u.loc, 0).toLocaleString()} lines)`);
       console.log(Array.isArray(q.cross) ? `stage 3: ${q.cross.filter((x) => x.status === 'done').length}/${q.cross.length} cross-cutting items done` : 'stage 3: planned automatically when stage 1 is finished');
+      // What the agents say they did not read. A model is only as complete as the reading behind it.
+      const files = existsSync(join(dir, 'parts')) ? readdirSync(join(dir, 'parts')).filter((f) => f.endsWith('.json')) : [];
+      const admit = files.map((f) => ({ id: f.replace(/\.json$/, ''), notRead: readJson(join(dir, 'parts', f)).notRead || [] })).filter((x) => x.notRead.length);
+      const silent = files.filter((f) => !f.startsWith('_')).length - admit.filter((x) => !x.id.startsWith('_')).length;
+      if (files.length) console.log(`not read: ${admit.length} of ${files.length} parts list files or areas they did not open (${admit.reduce((a, x) => a + x.notRead.length, 0)} entries)` + (silent > 0 ? `; ${silent} unit parts say nothing either way` : '') + (admit.length ? '. List them: tapgraph setup notread' : ''));
     }
   } else if (cmd === 'model') {
     const { validateModel, mergeModels, lintModel } = await import('../src/core/expected.js');

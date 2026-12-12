@@ -677,6 +677,18 @@ test('changed in this build: controls whose code changed are owed a fresh test, 
   now.events.push(click(B, 'Pay'), { t: 'snapshot', snap: B2 });
   const after = compareExpected([map, buildGraph([now])], m, { changed });
   assert.deepEqual(after.summary.changed, { total: 2, done: 2 });
+
+  // the sign-off sheet a QA lead reads before the release: not ready before the re-test, ready after
+  const { signoff } = await import('../src/core/report.js');
+  const s0 = signoff(map, before, analyze(map), { since: changed.at });
+  assert.equal(s0.ready, false);
+  assert.match(s0.markdown, /NOT READY[\s\S]*Changed in this build \(since v2\.13\) and tested again \| 0\/2 \(0%\) \| 100% \| \*\*short\*\*[\s\S]*## Changed and not tested since[\s\S]*Pay on Billing/);
+  now.meta = { tester: 'Asha', role: 'admin' }; now.events.push({ t: 'bug', title: 'Receipt shows the wrong total', ts: 9 });
+  const team = buildGraph([old, now]);
+  const s1 = signoff(team, compareExpected([team], m, { changed }), analyze(team), { since: changed.at });
+  assert.equal(s1.ready, true);
+  assert.match(s1.markdown, /READY by the rules below[\s\S]*## What testers reported[\s\S]*Receipt shows the wrong total[\s\S]*## Who tested[\s\S]*Asha \(as admin\): 1 session, 2 actions/);
+  assert.doesNotMatch(s1.markdown.split('## Who tested')[1], /unnamed tester/, 'last week\'s session is not this build\'s testing');
 });
 
 test('changed files become screens, components and risky sequences (tapgraph changed)', async () => {

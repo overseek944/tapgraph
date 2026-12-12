@@ -39,3 +39,54 @@ export function summaryText(g, a) {
   ];
   return L.join('\n');
 }
+
+/**
+ * Sign-off sheet for one build: is what matters tested, by the rules the team set?
+ * Not a verdict on quality. It answers three questions a QA lead is asked before a release:
+ * was everything that changed tested again, were the flows the business depends on walked,
+ * and what did the testers find.
+ * @param {any} g team graph @param {any} cmp compareExpected(graphs, model, {changed}) @param {any} a analyze(g)
+ * @param {{changed?: number, critical?: number, high?: number, scenarios?: number, since?: string}} [rules] minimum percentages; `since` (ISO time) limits "who tested" to this build's sessions
+ */
+export function signoff(g, cmp, a, rules = {}) {
+  const need = { changed: 100, critical: 100, high: 0, scenarios: 0, ...rules };
+  const pct = (c) => (c && c.total ? Math.round((c.done / c.total) * 100) : 100);
+  const s = cmp.summary;
+  const crit = cmp.sequences.filter((q) => q.kind === 'journey' && q.priority === 'critical');
+  const high = cmp.sequences.filter((q) => q.kind === 'hazard' && q.priority === 'high');
+  const count = (list) => ({ total: list.length, done: list.filter((q) => q.status === 'done').length });
+  const checks = [
+    ...(s.changed ? [{ name: `Changed in this build${s.changedSince ? ` (since ${s.changedSince})` : ''} and tested again`, got: s.changed, min: need.changed }] : []),
+    { name: 'Critical journeys walked', got: count(crit), min: need.critical },
+    { name: 'High-risk sequences walked', got: count(high), min: need.high },
+    { name: 'All scenarios', got: s.scenarios, min: need.scenarios },
+  ].map((c) => ({ ...c, pct: pct(c.got), ok: pct(c.got) >= c.min }));
+  const ready = checks.every((c) => c.ok);
+
+  const fresh = (w) => !need.since || (w.at && w.at >= need.since);
+  const people = new Map();
+  for (const w of g.walks || []) {
+    if (!['manual', 'playwright'].includes(w.source) || !fresh(w)) continue;
+    const k = w.source === 'playwright' ? 'automated tests' : (w.tester || 'unnamed tester') + (w.role ? ` (as ${w.role})` : '');
+    const p = people.get(k) || people.set(k, { sessions: new Set(), actions: 0 }).get(k);
+    p.sessions.add(w.trace); p.actions += w.steps.length;
+  }
+  const reported = (a.findings || []).filter((f) => f.kind === 'reported');
+  const errors = (a.findings || []).filter((f) => f.kind === 'js-error' || f.kind === 'http-error');
+
+  const L = [`# Test sign-off${g.baseUrl ? ': ' + g.baseUrl : ''}`, '', `**${ready ? 'READY by the rules below' : 'NOT READY by the rules below'}**`, '',
+    '| Check | Done | Required | |', '| --- | --- | --- | --- |',
+    ...checks.map((c) => `| ${c.name} | ${c.got.done}/${c.got.total} (${c.pct}%) | ${c.min}% | ${c.ok ? 'ok' : '**short**'} |`), ''];
+  const owedCh = s.changed ? [...cmp.screens, ...cmp.components].flatMap((o) => o.touchpoints.filter((t) => t.changed && !t.retested).map((t) => `- ${t.name} on ${o.name}${t.dialog ? ` (${t.dialog})` : ''}`)) : [];
+  const owedSeq = cmp.sequences.filter((q) => q.changed && !q.retested).map((q) => `- [${q.kind}] ${q.name}`);
+  if (owedCh.length || owedSeq.length) L.push('## Changed and not tested since', '', ...[...owedSeq, ...owedCh].slice(0, 80), ...(owedCh.length + owedSeq.length > 80 ? [`- … and ${owedCh.length + owedSeq.length - 80} more`] : []), '');
+  const openCrit = crit.filter((q) => q.status !== 'done');
+  if (openCrit.length) L.push('## Critical journeys not walked', '', ...openCrit.map((q) => `- ${q.name} (${q.done}/${q.total} steps)${q.needs ? `. Needs: ${q.needs}` : ''}`), '');
+  const openHigh = high.filter((q) => q.status !== 'done');
+  if (openHigh.length) L.push('## High-risk sequences not walked', '', ...openHigh.map((q) => `- ${q.name}${q.needs ? `. Needs: ${q.needs}` : ''}`), '');
+  L.push('## What testers reported', '', ...(reported.length ? reported.map((f) => `- ${f.title.replace(/^Reported by a tester: /, '')}. ${f.detail}`) : ['Nothing was reported from the side panel.']), '');
+  if (errors.length) L.push('## Errors the tool saw (nobody may have noticed)', '', ...errors.slice(0, 30).map((f) => `- ${f.title}. ${f.detail}`), '');
+  L.push('## Who tested', '', ...(people.size ? [...people].map(([k, p]) => `- ${k}: ${p.sessions.size} session${p.sessions.size > 1 ? 's' : ''}, ${p.actions} actions`) : ['No tester or test sessions in this map.']), '');
+  L.push('_Counts come from recorded sessions and from the scenario list built from the code. A scenario done is a scenario exercised, not a guarantee that its result was checked._');
+  return { ready, checks, markdown: L.join('\n') };
+}
