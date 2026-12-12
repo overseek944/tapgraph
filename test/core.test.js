@@ -707,3 +707,35 @@ test('changed files become screens, components and risky sequences (tapgraph cha
   const c2 = changedFrom({ files: ['src/pages/Cart.tsx'], units, parts, model });
   assert.deepEqual(c2.owners.sort(), ['cart', 'orders'], 'cart cites the file; orders names no file and shares the unit; help names another file');
 });
+
+test('dialogs: recognised by what is in them when the title is not the one in the model; unknown dialogs match nothing', async () => {
+  const { indexModel } = await import('../src/core/expected.js');
+  const { placeName } = await import('../src/core/guide.js');
+  const m = { version: 1, screens: [{ id: 'budget', name: 'Budget', route: '/budget', touchpoints: [{ name: 'Balance', does: 'opens the balance menu' }, { name: 'Add account' }] }],
+    components: [
+      { id: 'modal-add-account', dialog: 'Add account', usedBy: 'all', touchpoints: [{ name: 'Name' }, { name: 'Balance', does: 'starting balance' }, { name: 'Off budget' }, { name: 'Create' }] },
+      { id: 'modal-rename', dialog: 'Rename', usedBy: 'all', touchpoints: [{ name: 'Name' }, { name: 'Save' }] },
+      { id: 'popover-hold', usedBy: ['budget'], touchpoints: [{ name: 'Amount' }, { name: 'Hold' }] },
+      { id: 'modal-account-picker', dialog: 'Account', usedBy: 'all', touchpoints: [{ name: 'Close', does: 'closes the picker' }, { name: 'Search' }] },
+    ] };
+  const idx = indexModel(m);
+  const acts = (...names) => names.map((n) => ({ label: n, key: 'x|' + n }));
+  const who = (label, st) => idx.touched(label, st).map((h) => h.owner.id + (h.tp.does ? ': ' + h.tp.does : ''));
+  // same dialog, another title (the product shows "Create Local Account" when a server is connected)
+  const renamed = { route: '/budget', dialog: 'Create Local Account', actions: acts('Name:', 'Balance:', 'Off budget', 'Create', 'Back') };
+  assert.deepEqual(who('Balance:', renamed), ['modal-add-account: starting balance'], 'not the page\'s own Balance, which is behind the dialog');
+  assert.deepEqual(who('Name:', renamed), ['modal-add-account']);
+  assert.deepEqual(who('Close', renamed), [], 'a dialog titled "Account" is not this one just because the word appears in the title');
+  // a popover the browser calls a dialog and that has no title at all
+  assert.deepEqual(who('Hold', { route: '/budget', dialog: 'dialog', actions: acts('Amount', 'Hold') }), ['popover-hold']);
+  // a dialog the model does not have: nothing is credited, least of all the page behind it
+  assert.deepEqual(who('Balance', { route: '/budget', dialog: 'Export', actions: acts('Balance', 'Format', 'Download') }), []);
+  // no dialog open: the page's control, never a dialog's
+  assert.deepEqual(who('Balance', { route: '/budget', actions: acts('Balance', 'Add account') }), ['budget: opens the balance menu']);
+
+  // names for people: a state the map could only tell apart by a number keeps the screen's plain name
+  const S1 = snap('/budget', ['A', 'B']); const S2 = snap('/budget', ['A', 'B', 'C']); const S3 = snap('/budget', ['A', 'B', 'D']);
+  const g = buildGraph([trace('c', 'crawl', [{ t: 'snapshot', snap: S1 }, click(S1, 'A'), { t: 'snapshot', snap: S2 }, { t: 'reset' }, { t: 'snapshot', snap: S1 }, click(S1, 'A'), { t: 'snapshot', snap: S3 }])]);
+  const labels = Object.values(g.states).map((s) => [s.label, placeName(g, idx, s)]);
+  assert.ok(labels.every(([, shown]) => !/#\d|after “/.test(shown)), JSON.stringify(labels));
+});

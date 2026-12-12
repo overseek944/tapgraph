@@ -234,10 +234,40 @@ export function indexModel(model) {
     const ok = all.filter((s) => !whenOf.get(s.id) || whenOf.get(s.id) === layout);
     return ok.length ? ok : all;
   };
+  // Dialogs. While one is open, only what is in it can be pressed. Which dialog of the model is it?
+  // By its title when the model knows the title. Titles change with mode and data ("Add account" is
+  // "Create Local Account" when a server is connected), so otherwise by what is in it: the dialog or
+  // shared component whose controls cover the most of what is on screen, if one clearly does.
+  const gkey = (x) => x.owner.id + '\u0001' + (x.tp.dialog || '');
+  const dialogMemo = new Map();
+  /** @returns {Set<string>|null} the owner+dialog groups a control may belong to; null when no dialog is open */
+  const dialogGroups = (state) => {
+    if (!state.dialog) return null;
+    const labels = (state.actions || []).map((a) => loose(a.label)).filter(Boolean);
+    const k = state.route + '\u0001' + state.dialog + '\u0001' + (layoutOf(state) || '') + '\u0001' + labels.join('|');
+    if (dialogMemo.has(k)) return dialogMemo.get(k);
+    const groups = new Map();
+    for (const s of screensFor(state)) for (const x of onScreen.get(s.id) || []) {
+      if (!x.tp.dialog && x.owner.kind !== 'component') continue;
+      const g = groups.get(gkey(x)) || groups.set(gkey(x), { title: loose(x.tp.dialog || ''), names: new Set() }).get(gkey(x));
+      g.names.add(x.tp._loose);
+    }
+    const title = loose(state.dialog);
+    // the same title, or nearly ("Edit rule" / "Edit rule: Groceries"). "Account" is not "Create Local Account".
+    let out = new Set([...groups].filter(([, g]) => g.title && g.title === title).map(([key]) => key));
+    if (!out.size) out = new Set([...groups].filter(([, g]) => g.title && fit(title, g.title) >= 0.6).map(([key]) => key));
+    if (!out.size && labels.length) {
+      const scored = [...groups].map(([key, g]) => ({ key, n: labels.filter((l) => [...g.names].some((n) => fit(l, n) >= MIN_FIT)).length })).sort((a, b) => b.n - a.n);
+      if (scored[0] && scored[0].n >= 2 && scored[0].n > (scored[1] ? scored[1].n : 0)) out = new Set([scored[0].key]);
+    }
+    dialogMemo.set(k, out);
+    return out;
+  };
   /** model touch points that a recorded action (label, from-state) performs */
   const touchedMemo = new Map();
   const touched = (label, state) => {
-    const k = label + '\u0001' + state.route + '\u0001' + (state.dialog || '') + '\u0001' + (layoutOf(state) || '');
+    // in a dialog the answer depends on what else is in it (that is how an unknown title is recognised)
+    const k = label + '\u0001' + state.route + '\u0001' + (state.dialog ? state.dialog + '\u0002' + (state.actions || []).map((a) => a.label).join('\u0002') : '') + '\u0001' + (layoutOf(state) || '');
     let v = touchedMemo.get(k);
     if (!v) { v = touchedNow(label, state); touchedMemo.set(k, v); }
     return v;
@@ -247,15 +277,16 @@ export function indexModel(model) {
     const weak = [];
     const layout = layoutOf(state);
     const met = new Set(); // a shared component sits on every screen of this address: look at each control once
+    const open = dialogGroups(state);
     for (const s of screensFor(state)) for (const x of onScreen.get(s.id) || []) {
-      if (met.has(x.tp) || !inDialog(state, x.tp) || !fits(x.owner, layout) || !fits(x.tp, layout)) continue;
+      // dialog open: only that dialog's controls; none open: no control the model puts in a dialog
+      if (met.has(x.tp) || (open ? !open.has(gkey(x)) : !!x.tp.dialog) || !fits(x.owner, layout) || !fits(x.tp, layout)) continue;
       met.add(x.tp);
       const f = fit(l, x.tp._loose);
       if (f >= MIN_FIT) scored.push({ x, score: f });
       else if (patternHit(label, x.tp)) { if (broadPattern(x.tp.pattern)) weak.push(x); else scored.push({ x, score: 0.99 }); }
     }
-    // inside a dialog, a control the model places in that dialog beats a same-named one outside
-    const scoped = (list) => { const exact = state.dialog ? list.filter((x) => x.tp.dialog) : list.filter((x) => !x.tp.dialog); return exact.length ? exact : list; };
+    const scoped = (list) => list;
     // one click is one control: only the best-fitting name counts ("Budget" is not "Rename budget")
     const inScope = scoped(scored.map((c) => c.x));
     const hits = best(scored.filter((c) => inScope.includes(c.x)));
@@ -265,7 +296,7 @@ export function indexModel(model) {
     return new Set(w.map((x) => x.owner.id + '\u0001' + x.tp._loose)).size === 1 ? w : [];
   };
   return {
-    model, screens, byId, owners, onScreen, readers, screensForRoute, screensFor, layoutOf, fits, narrowBelow, touched, stepMemo: new Map(),
+    model, screens, byId, owners, onScreen, readers, screensForRoute, screensFor, layoutOf, fits, narrowBelow, touched, dialogGroups, stepMemo: new Map(),
     on: (route, screenId) => screensForRoute(route).some((s) => s.id === screenId),
     /** is this recorded state the model screen `screenId`? (route and layout) */
     onState: (state, screenId) => screensFor(state).some((s) => s.id === screenId),

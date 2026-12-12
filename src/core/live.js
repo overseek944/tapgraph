@@ -15,6 +15,7 @@ import { stateOf, requestSig, DEFAULT_CONFIG } from './fingerprint.js';
 import { buildGraph } from './graph.js';
 import { analyze } from './coverage.js';
 import { indexModel, progressIn, stepMatches, affectedBy, effectPlan, effectCoverage, manualPlan, inDialog } from './expected.js';
+import { placeName } from './guide.js';
 
 /** Precompute what does not change during a session. */
 /** @param {any} map @param {any} model @param {{changed?: any}} [opts] changed: output of `tapgraph changed` */
@@ -39,8 +40,15 @@ export function prepare(map, model, opts = {}) {
   };
 }
 
-/** a screen the page gives no name to is shown as a URL; when the code model knows exactly one screen there, its name reads better */
-const nice = (label, modelScreens) => (/^[/#]/.test(label) && modelScreens.length === 1 && modelScreens[0].name ? label.replace(/^\S+/, modelScreens[0].name) : label);
+
+/** "X usually leads to A, this time it led to B": only when a tester would call A and B different places */
+function surpriseOf(map, idx, sg, last, lastT) {
+  if (!map || map.transitions[last]) return undefined;
+  const usual = [...new Set(Object.values(map.transitions).filter((t) => t.from === lastT.from && t.key === lastT.key).map((t) => placeName(map, idx, map.states[t.to])))];
+  const now = placeName(map, idx, sg.states[lastT.to]);
+  if (!usual.length || usual.includes(now)) return undefined;
+  return `“${lastT.label}” usually leads to ${usual.join(' or ')}, this time it led to ${now}`;
+}
 
 /** forms in front of the tester whose controls have options: the all-pairs rows, grouped by form */
 function combosHere(ctx, modelScreens, st, ticked) {
@@ -48,7 +56,9 @@ function combosHere(ctx, modelScreens, st, ticked) {
   const groups = new Map();
   for (const c of ctx.manual.combos) {
     if (!c.owner.screens.some((id) => ids.has(id))) continue;
-    if (c.dialog ? !inDialog(st, { dialog: c.dialog }) : !!st.dialog) continue;
+    const open = ctx.idx.dialogGroups(st);
+    // a form belongs to the dialog it is in: shown while that dialog is open, and only then
+    if (open ? !open.has(c.owner.id + '\u0001' + (c.dialog || '')) : !!c.dialog) continue;
     const names = c.values.map((v) => v.name);
     const k = c.owner.id + '\u0001' + (c.dialog || '') + '\u0001' + names.join('\u0001');
     const g = groups.get(k) || groups.set(k, { form: c.form || c.dialog || c.owner.name, factors: names, rows: [] }).get(k);
@@ -144,13 +154,13 @@ export function advise(ctx, trace) {
   const newActions = [...mine].filter((id) => !ctx.tested.has(id)).length;
   const newPairs = [...minePairs].filter((p) => ctx.uncoveredPairs.has(p) || !map).length;
   const sa = analyze(sg, { testedBy: [trace.source || 'manual'] });
-  const recent = walk.slice(-8).map((id) => ({ label: sg.transitions[id].label, to: sg.states[sg.transitions[id].to].label, requests: Object.keys(sg.transitions[id].requests) }));
+  const recent = walk.slice(-8).map((id) => ({ label: sg.transitions[id].label, to: placeName(map, idx, sg.states[sg.transitions[id].to]), requests: Object.keys(sg.transitions[id].requests) }));
   const lastT = last ? sg.transitions[last] : null;
 
   return {
     ready: true,
     screen: {
-      id: st.id, label: nice((map?.states[st.id] || sg.states[st.id])?.label || st.label, modelScreens), route: st.route, url: snap.url,
+      id: st.id, label: placeName(map, idx, map?.states[st.id] || sg.states[st.id] || st), route: st.route, url: snap.url,
       known: !!map?.states[st.id], testedBefore: !!(map?.states[st.id] && ['manual', 'playwright'].some((s) => map.states[st.id].sources[s])),
       dialog: st.dialog || null, vw: st.vw || null, layout: idx.layoutOf(st),
       inModel: modelScreens.map((s) => s.name || s.id), modelLoaded: ctx.hasModel,
@@ -171,11 +181,9 @@ export function advise(ctx, trace) {
     sequences,
     session: { actions: walk.length, screens: Object.keys(sg.states).length, newActions, newPairs, recent },
     lastAction: lastT ? {
-      label: lastT.label, to: sg.states[lastT.to].label, requests: Object.keys(lastT.requests),
+      label: lastT.label, to: placeName(map, idx, sg.states[lastT.to]), requests: Object.keys(lastT.requests),
       // The map knows where this action usually goes from here; a new destination is worth a second look.
-      surprise: map && !map.transitions[last] && Object.values(map.transitions).some((t) => t.from === lastT.from && t.key === lastT.key)
-        ? `“${lastT.label}” usually leads to ${[...new Set(Object.values(map.transitions).filter((t) => t.from === lastT.from && t.key === lastT.key).map((t) => map.states[t.to].label))].join(' or ')}, this time it led to ${sg.states[lastT.to].label}`
-        : undefined,
+      surprise: surpriseOf(map, idx, sg, last, lastT),
     } : null,
     findings: sa.findings.filter((f) => f.kind !== 'varying-outcome').map((f) => ({ kind: f.kind, title: f.title, detail: f.detail, steps: (f.repro || []).map((id) => sg.transitions[id].label) })),
   };
@@ -187,7 +195,7 @@ export function advise(ctx, trace) {
  * Unlike the graph, it keeps typing steps and notes, because a replay needs them.
  */
 export function timeline(ctx, trace) {
-  const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: ctx.map?.states[st.id]?.label || st.label, url: snap.url, route: st.route, dialog: st.dialog || null }; };
+  const where = (snap) => { const st = stateOf(snap, ctx.cfg); return { id: st.id, full: st.fullId, label: placeName(ctx.map, ctx.idx, st), url: snap.url, route: st.route, dialog: st.dialog || null }; };
   const steps = []; let pend = null; let start = null; let lastSnap = null;
   for (const e of trace.events || []) {
     if (e.t === 'snapshot') lastSnap = e.snap;
@@ -259,7 +267,8 @@ export function bugReport(ctx, trace, words) {
     const walk = sg.walks.flatMap((w) => w.steps);
     const t = walk.length ? sg.transitions[walk[walk.length - 1]] : null;
     const hit = t ? ctx.idx.touched(t.label, sg.states[t.from])[0] : null;
-    const seqs = a.sequences.filter((q) => (q.kind === 'hazard' || q.kind === 'journey') && (q.status === 'done' || q.status === 'in-progress'));
+    // a sequence the tester has just finished, or is well into; one that merely started with "Sign in" says nothing about this bug
+    const seqs = a.sequences.filter((q) => (q.kind === 'hazard' || q.kind === 'journey') && (q.status === 'done' || (q.status === 'in-progress' && q.done >= 2)));
     if (hit || seqs.length) {
       L.push('## What the code says', '');
       if (hit) L.push(`- “${hit.tp.name}” (${hit.owner.name}): ${hit.tp.does || 'no description'}${hit.tp.writes?.length ? `. Changes: ${hit.tp.writes.join(', ')}` : ''}`);

@@ -218,7 +218,8 @@ function disambiguateLabels(states, globalKeys, incoming = new Map()) {
       const how = (incoming.get(s.id) || []).sort((a, b) => b.count - a.count)[0];
       const cand = how ? ` (after “${how.label.slice(0, 26)}”)` : null;
       s._suffix = cand && !group.some((o) => o !== s && o._suffix === cand) ? cand : ` #${s._i + 1}`;
+      s.weak = true; // told apart only by how it was reached or by a number: fine on a map, noise for a tester
     }
-    for (const s of group) { s.label += s._suffix; delete s._suffix; delete s._i; }
+    for (const s of group) { s.base = s.label; s.label += s._suffix; delete s._suffix; delete s._i; }
   }
 }

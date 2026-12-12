@@ -14,6 +14,24 @@
 /** @typedef {{press: string, to: string, fromCode?: boolean}} Leg */
 
 /**
+ * The name a tester reads for a recorded state. The map tells look-alike states apart with "#31" or
+ * "(after “Close”)"; a person wants the screen's name. Where the page has no name of its own (the
+ * label is an address) and the code model knows exactly one screen there, the model's name is used.
+ * @param {any} map @param {any} idx @param {any} s a state of the map, of the session graph, or from stateOf()
+ */
+export function placeName(map, idx, s) {
+  if (!s) return '';
+  const m = map?.states[s.id] || s;
+  const label = m.weak && m.base ? m.base : m.label || s.label || '';
+  const screens = idx ? idx.screensFor(s) : [];
+  if (screens.length !== 1 || !screens[0].name) return label;
+  if (/^[/#]/.test(label)) return label.replace(/^\S+/, screens[0].name);
+  // a page without a heading takes its name from the dialog on top of it: "Add account › Add account"
+  const [first, second] = label.split(' › ');
+  return second && first === second.replace(/ \[.*$/, '') ? screens[0].name + ' › ' + second : label;
+}
+
+/**
  * Shortest known action paths from the tester's position to every state of the map.
  * @param {any} map team graph @param {{id?: string, route: string}} here
  * @returns {Map<string, {d: number, via: any, prev: string|null}>}
@@ -43,9 +61,9 @@ export function distances(map, here) {
 }
 
 /** the legs of the path that `distances` found to one state */
-export function legsTo(map, dist, stateId) {
+export function legsTo(map, dist, stateId, idx = null) {
   /** @type {Leg[]} */ const legs = [];
-  for (let id = stateId; id && dist.get(id)?.via; id = dist.get(id).prev) legs.unshift({ press: dist.get(id).via.label, to: map.states[id].label });
+  for (let id = stateId; id && dist.get(id)?.via; id = dist.get(id).prev) legs.unshift({ press: dist.get(id).via.label, to: placeName(map, idx, map.states[id]) });
   return legs;
 }
 
@@ -107,7 +125,7 @@ export function nextUp(ctx, cmp, here, opts = {}) {
     const address = sc && !/[:*]/.test(sc._route) ? sc._route : null;
     if (hereScreens.includes(sid)) return { distance: 0, steps: [], fromCode: false, address };
     const n = nearest.get(sid);
-    if (n) return { distance: n.d, steps: legsTo(map, dist, n.id), fromCode: false, address };
+    if (n) return { distance: n.d, steps: legsTo(map, dist, n.id, idx), fromCode: false, address };
     const m = viaCode.get(sid);
     if (m) return { distance: m.length, steps: m, fromCode: true, address };
     return { distance: null, steps: [], fromCode: false, address };
@@ -130,6 +148,10 @@ export function nextUp(ctx, cmp, here, opts = {}) {
   };
   const note = (p, kind, example) => { p.open[kind]++; if (example && p.examples.length < 3 && !p.examples.includes(example)) p.examples.push(example); };
   const ownerScreens = new Map(idx.owners.map((o) => [o.id, o.screens]));
+  // A dialog or menu that opens from most screens is not "at" any of them. Counting its controls under
+  // whichever screen happens to be nearest made every place look like it had 200 things open.
+  const everywhere = (ownerId) => (ownerScreens.get(ownerId) || []).length > 5;
+  const shared = { open: { touchpoints: 0, probes: 0, combos: 0, variants: 0, changed: 0 }, examples: [] };
   const away = (ownerId) => !!other && whenOf.get(ownerId) === other;
   // a control whose code changed in this build is open again until someone presses it in a fresh session
   const owed = (t) => !t.tested || (t.changed && !t.retested);
@@ -139,6 +161,7 @@ export function nextUp(ctx, cmp, here, opts = {}) {
     const open = c.touchpoints.filter(owed);
     if (!open.length) continue;
     if (away(c.id)) { elsewhereLayout.touchpoints += open.length; continue; }
+    if (everywhere(c.id)) { for (const t of open) note(shared, kindOf(t), t.dialog ? `${t.name} (in ${t.dialog})` : t.name); continue; }
     const b = best(ownerScreens.get(c.id) || []);
     if (b) for (const t of open) note(at(b.sid), kindOf(t), t.dialog ? `${t.name} (in ${t.dialog})` : t.name);
   }
@@ -146,6 +169,7 @@ export function nextUp(ctx, cmp, here, opts = {}) {
     for (const x of list) {
       if (x.seen) continue;
       if (away(x.owner)) { elsewhereLayout[kind]++; continue; }
+      if (everywhere(x.owner)) { note(shared, /** @type {any} */ (kind), kind === 'probes' ? `${x.touch}: ${x.try}` : null); continue; }
       const b = best(ownerScreens.get(x.owner) || []);
       if (b) note(at(b.sid), /** @type {any} */ (kind), kind === 'probes' ? `${x.touch}: ${x.try}` : null);
     }
@@ -177,6 +201,8 @@ export function nextUp(ctx, cmp, here, opts = {}) {
     unreachable: elsewhere.filter((p) => p.distance === null).length,
     sequences: sequences.slice(0, limit),
     sequencesTotal: sequences.length,
+    // open work in dialogs and menus reachable from most screens
+    shared: shared.open.touchpoints + shared.open.probes + shared.open.combos + shared.open.changed ? shared : null,
     // what is waiting in the other layout, if the model and the window width let us tell
     otherLayout: other && (elsewhereLayout.touchpoints || elsewhereLayout.probes || elsewhereLayout.combos || elsewhereLayout.sequences) ? elsewhereLayout : null,
   };

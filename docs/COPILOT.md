@@ -18,6 +18,16 @@ It also keeps the tester's **journal**:
 
 And next to each touch point it says what else that action reaches: **"May also change: Cart, Checkout"**, with a *check the effect* reminder that stays open until the tester has looked.
 
+Since v0.6 it also answers **"what now?"**:
+
+- **Where next.** The nearest places with something untested and the sequences nobody has finished, each with how far away it is. *Guide me* pins one and shows the route as steps (actions somebody really took; where nobody has been, the route the code suggests, marked as such). It un-pins itself on arrival.
+- **Try: …** under a control: things worth trying on that one control, written from the code behind it ("enter `1e3` as the balance: the check uses `parseFloat`, the next step strips the `e`"). Includes *press it twice quickly* where the code has no guard against a second press. The tester presses *Tried it*.
+- **Combinations to try.** For a form with selects and switches: the fewest rows in which every value meets every value of every other control. The tester sets the form like a row, submits, ticks it.
+- **CHANGED IN THIS BUILD** on controls whose code differs from the last tested build (`tapgraph changed`), listed first, and counted separately until someone presses them again.
+- **Report a bug.** One line from the tester. The report carries the steps, the requests and errors around the last step, what the code says about the control, a picture of the page and the recorded session, which a colleague can open and replay with *Return here*. The bug also goes into the team map: the next tester on that control sees "bug reported here".
+- **Testing right now.** With a shared hub: who else is testing, on which screen, and which controls on your screen a teammate already pressed.
+- **Layouts.** When the code model says which controls exist only in the narrow or the wide layout, a click in one no longer counts for the other, and the panel says how much is waiting in the layout you are not in.
+
 An AI agent with the codebase open can follow the same session and send hints that only the code can justify.
 
 ```
@@ -81,24 +91,50 @@ In the side panel: *Session, map and export* → **Connect** (default `http://12
 
 After sessions: `npx tapgraph build traces/*.json -o graph.json` folds everyone's sessions into the map; the next tester sees less red.
 
+**A whole team on one hub.**
+
+```bash
+# on a machine everyone can reach; the token is the only thing standing between the network and your sessions
+npx tapgraph serve --map graph.json --model expected-model.json --traces traces --host 0.0.0.0 --token "$(openssl rand -hex 16)"
+```
+
+Each tester enters the server address and the token in the side panel and presses Connect. Everyone's sessions count at once; the panel shows who is where. The agent uses `team` to see all sessions and can send a hint to one tester (`session`) or to all. Without `--token` the hub refuses to listen on anything but this computer.
+
+## Every build
+
+```bash
+npx tapgraph changed --since v2.13.0                       # in the app repo: what this build changed, as screens and controls
+npx tapgraph serve --map graph.json --model expected-model.json --changed .tapgraph/changed.json
+# ... testers test; the panel leads them to what changed first ...
+npx tapgraph build traces/*.json -o graph.json
+npx tapgraph signoff graph.json --model expected-model.json --changed .tapgraph/changed.json --require changed=100,critical=100 -o signoff.md
+```
+
+`signoff` writes the sheet a QA lead is asked for before a release: what changed and was tested again, critical journeys, high-risk sequences, what testers reported, who tested. It exits with 1 when a required percentage is missed, so it can gate a release. It is not a verdict on quality: "done" means exercised, not checked.
+
+The change list is precise where the code model names its files (`source` on screens and components). Where it does not, a changed file marks its whole unit: too many controls, never too few.
+
 ## Credentials and private data
 
 - The recorder never captures what is typed into fields. It records element roles and names, URLs, and request method + path.
 - The agent cannot see the screen as pixels and cannot type. When a step needs a login, a second account or a test card, it asks in a hint and the tester does it in the page.
-- `tapgraph serve` listens on `127.0.0.1` only and refuses browser requests that do not come from an extension.
+- `tapgraph serve` listens on `127.0.0.1` only unless you give it `--host` **and** `--token`, and refuses browser requests that do not come from an extension.
+- *Report a bug* takes a picture of the page. That picture can show what is typed in fields. It is taken only when the tester presses *Save report*, goes into a file the tester downloads, and is never part of the recorded session.
 - Works on any URL the tester can open, including production. On production, remember that element names and URLs can themselves contain personal data (a customer name in a link); traces stay on the tester's machine unless you share them.
 
 ## What works today and what does not
 
-Works (tested in a real browser, see `test/e2e.test.js`): live statuses, on-page outlines, journeys/hazards in progress, error detection with steps, map and model loading, hub, MCP tools.
+Works (tested in a real browser, see `test/e2e.test.js`): live statuses, on-page outlines, journeys and risky sequences in progress, error detection with steps, Where next and Guide me, things to try, combinations, bug reports with screenshot, Return here, saved paths, the team view against a token-protected hub, map and model loading, hub, MCP tools.
+
+Tried on a real product (`docs/trials/`): the whole chain on Actual Budget, a 2.5-lakh-line app, including code reading by agents. Risky sequences written from its code were then tried in the running app: every one that could be set up behaved as described (`docs/trials/2026-12-12-hazard-check.md`).
 
 Not yet:
 
-- **The MCP link has been tested at protocol level only**, with a scripted client. It has not yet been run with Claude Code itself.
-- **No agent has yet read a large codebase with the setup playbook.** The scanner and queue were run on a real 3.4-lakh-line product and reworked from what that showed (`docs/trials/`), but the reading itself has only been done on the demo. Expect to refine `agent/SETUP.md`.
-- Claude Code could not be signed in where this was built, so the agent side has only been exercised with a scripted MCP client.
-- The agent cannot act in the tester's browser (no "agent, you try the next five").
-- *Return here* replays in the browser only. It cannot undo what earlier steps did on the server (an order already placed stays placed), and it starts from the session's first URL with whatever login the browser still has.
-- Variants are ticked by the tester, not recognised automatically. Chains longer than the listed scenarios are not enumerated.
+- **No QA person has used it for a working session.** The testers so far were scripts.
+- **Claude Code has not been the co-pilot.** It could not be signed in where this was built; the MCP link is tested with a scripted client and was driven by hand in the trial.
+- The agent cannot act in the tester's browser (no "agent, you try the next five"). This is deliberate for now: see `docs/DECISIONS.md`.
+- *Return here* replays in the browser only. It cannot undo what earlier steps did on the server (an order already placed stays placed). When the app is already past the first steps it carries on from there and says so.
+- Variants, things to try and combinations are ticked by the tester, not recognised automatically (field values are never recorded).
+- A shared hub has a token, not user accounts: anyone with the token sees every session on it.
 - One tab per session. iframes, shadow DOM, canvas apps, drag and drop and hover menus are not captured.
 - Sessions older than the current one stay in extension storage until cleared; export after each session or use the hub.
