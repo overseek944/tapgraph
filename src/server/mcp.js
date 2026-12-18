@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 export const TOOLS = [
   {
     name: 'live',
-    description: 'What the tester is looking at right now: current screen, every touch point on it with its test status (done by tester / tested before / crawler only / never), journeys and risky sequences in progress, the last action and its requests, any error that just happened, and which source files implement this screen.',
+    description: 'What the tester is looking at right now: current screen and the source files that implement it, the controls on it nobody has tested yet (with what the code says they do and the things to try), the names of the ones already tested, the scenarios in progress or starting here with every step, the last action and its requests, and any error that just happened.',
     inputSchema: { type: 'object', properties: { session: { type: 'string', description: 'a session id from `team`; default: the tester who acted last' } } },
     call: (api, a) => api('/live' + (a.session ? `?session=${encodeURIComponent(a.session)}` : '')),
   },
@@ -45,7 +45,7 @@ export const TOOLS = [
   },
   {
     name: 'hint',
-    description: 'Show a short message to the tester in their side panel. Use it for one concrete suggestion at a time: what to try next and what to watch for, or a request (for example: "please sign in as an admin, I cannot see credentials"). Max 600 characters. Do not repeat what the panel already shows.',
+    description: 'Show a short message to the tester in their side panel: one idea at a time. Write tagged lines, which the panel draws as a checklist: "Do: <press, by its name on screen>" (numbered steps, at most 4), "Check: <what to look at, what would be a bug>" (bullets), optional "First: <setup needed>" and "Why: <one plain sentence>". No paragraphs and no code words outside Why. Max 600 characters. Do not repeat what the panel already shows.',
     inputSchema: { type: 'object', properties: { text: { type: 'string' }, session: { type: 'string', description: 'send it to one tester only (a session id from `team`); default: everyone' } }, required: ['text'] },
     call: (api, a) => api('/hints', { text: a.text, session: a.session }),
   },

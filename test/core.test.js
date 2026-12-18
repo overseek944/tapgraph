@@ -34,6 +34,9 @@ test('routes: ids, hash routes, query', () => {
   assert.equal(routeOf('http://a.test/#/'), '/');
   assert.equal(routeOf('http://a.test/x?tab=1'), '/x');
   assert.equal(routeOf('http://a.test/x?tab=1', { query: 'keys' }), '/x?tab');
+  assert.equal(routeOf('http://a.test/admin/notification-preferences'), '/admin/notification-preferences'); // long page names are pages
+  assert.equal(routeOf('http://a.test/a/services-and-categories/history'), '/a/services-and-categories/history');
+  assert.equal(routeOf('http://a.test/s/V1StGXR8_Z5jdHi6B-myT'), '/s/:id');                                     // a long slug id is still an id
 });
 
 test('names: counts collapse, zero stays distinct', () => {
@@ -177,7 +180,10 @@ test('live advice: statuses, sequences to try now, hazards in progress, errors',
   const hz = a.sequences.find((q) => q.id === 'delete-then-list');
   assert.equal(hz.status, 'in-progress');
   assert.equal(hz.next.touch, 'Home');
-  assert.equal(a.session.newActions, 1);                      // Delete was never tested by a person before
+  // the whole scenario, step by step, so the panel can show every step and not only the next one
+  assert.deepEqual(hz.steps.map((s) => [s.touch, s.done]), [['Delete', true], ['Home', false], ['Open list', false]]);
+  assert.equal(hz.steps[0].screen, 'Item list');
+  assert.equal(a.session.newActions, 1);                     // Delete was never tested by a person before
   assert.equal(a.touchpoints.find((t) => t.label === 'Home').status, 'crawled');
   // "Open list" is tested, but never right after coming back from Settings: worth trying now
   a = advise(ctx, trace('live', 'manual', [{ t: 'snapshot', snap: HOME }, click(HOME, 'Settings'), { t: 'snapshot', snap: SETTINGS }, click(SETTINGS, 'Home'), { t: 'snapshot', snap: HOME }]));
@@ -248,6 +254,9 @@ test('hub + MCP: an agent can follow a session and send the tester a hint', asyn
     await post([{ t: 'snapshot', snap: HOME }, click(HOME, 'Open list'), { t: 'snapshot', snap: LIST }]);
     const live = await waiting;
     assert.equal(live.screen.route, '/list');
+    // the agent's view is cut down: untested controls without page-matching details, the tested ones by name only
+    assert.ok(live.touchpoints.length && live.touchpoints.every((t) => !('match' in t)));
+    assert.ok(Array.isArray(live.alreadyTested));
     assert.deepEqual(live.screen.code.map((c) => c.screen), ['list']);
     assert.deepEqual((await call('history', { n: 5 })).map((h) => h.action), ['Open list']);
     assert.equal((await call('gaps')).screensNeverReached[0].name, 'Billing');

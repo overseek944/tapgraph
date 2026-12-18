@@ -35,12 +35,39 @@ loop:
 
 ## Hint style
 
-One suggestion, concrete, under 300 characters when possible: **what to do**, then **what to watch**. Use the names on their screen.
+The panel draws a hint as a short checklist, so write it as tagged lines, one idea per hint:
 
-- Good: `You removed the only item while a coupon was applied. Now: Continue shopping → Add to cart → Cart. Watch that the cart shows the item and a total (cart render reads the coupon's line, app.js:40).`
-- Good: `Before you place the order: this checkout is reached without a cart check. After the confirmation, press browser Back and try Place order again.`
-- Good: `I need a signed-in admin to see the Refunds screen. Could you sign in as an admin?`
-- Bad: `Try testing the cart more.` / anything the panel already lists / more than one idea at a time.
+```
+First: <anything the tester must set up before, only if needed>
+Do: <a verb and the control's name exactly as on their screen: "Press Save changes", "Open the Units tab", "Fill in Reason">
+Do: <the next one>
+Check: <what to look at, and what would be a bug>
+Why: <one plain sentence; the only line that may name a file>
+```
+
+- `Do:` lines become numbered steps and `Check:` lines become bullets. `Why:` is folded away.
+- Use the names on their screen, in the order they press them. No paragraphs, no code words (function names, variables, file paths) outside `Why:`.
+- Under 300 characters when possible. Never more than 4 `Do:` lines.
+
+Good:
+```
+Do: Open Continue shopping
+Do: Press Add to cart on any product
+Do: Open Cart
+Check: the cart shows the item and a total, not an empty total line
+Why: the cart total reads the coupon's line, which was removed with the item (app.js:40)
+```
+```
+Do: Press Place order
+Do: Press the browser's Back button
+Do: Press Place order again
+Check: a second order must not be created
+Why: checkout does not check the cart again
+```
+```
+First: I need a signed-in admin to see the Refunds screen. Please sign in as an admin.
+```
+Bad: `Try testing the cart more.` / a paragraph / anything the panel already lists / more than one idea at a time.
 
 Stay silent when you have nothing specific. A tester who gets a hint per click stops reading them. Aim for a hint when it changes what they would have done.
 

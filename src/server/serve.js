@@ -16,6 +16,40 @@ import { buildGraph } from '../core/graph.js';
 import { compareExpected, indexModel } from '../core/expected.js';
 import { nextUp } from '../core/guide.js';
 
+const clip = (s, n) => (s && String(s).length > n ? String(s).slice(0, n - 1) + '…' : s);
+
+/**
+ * The live view as an agent reads it. The side panel computes its own; this one is cut to what an agent
+ * thinks with: on a real product the full advice was 440,000 characters per call (every control with its
+ * page-matching details, every scenario in the app) and no agent could read it.
+ * @param {any} a advice from `advise`
+ */
+export function forAgent(a) {
+  const untested = (t) => t.status === 'new' || t.status === 'crawled' || t.seq || t.changed;
+  const tp = (t) => ({
+    label: t.label, status: t.status, ...(t.seq ? { tryNow: true } : {}), ...(t.changed ? { changed: true } : {}), ...(t.warn ? { warn: t.warn } : {}),
+    ...(t.does ? { does: clip(t.does, 200) } : {}), ...(t.writes && t.writes.length ? { writes: t.writes } : {}),
+    ...(t.affects && t.affects.length ? { affects: t.affects.slice(0, 3) } : {}),
+    ...((t.probes || []).some((p) => !p.seen) ? { probes: t.probes.filter((p) => !p.seen).map((p) => ({ try: p.try, expect: p.expect })) } : {}),
+  });
+  const todo = a.touchpoints.filter(untested);
+  const seqOut = (q) => ({ id: q.id, kind: q.kind, name: q.name, priority: q.priority, status: q.status, done: q.done, total: q.total, next: q.next, steps: q.steps, ...(q.needs ? { needs: q.needs } : {}), watch: clip(q.watch, 500), why: clip(q.why, 500) });
+  const live = a.sequences.filter((q) => q.status === 'in-progress' || (q.status === 'open' && q.next && q.next.here));
+  return {
+    ready: a.ready,
+    screen: { ...a.screen, variants: a.screen.variants.slice(0, 15).map((v) => ({ variant: v.variant, seen: v.seen })), combos: (a.screen.combos || []).map((g) => ({ form: g.form, factors: g.factors, left: g.rows.filter((r) => !r.seen).length })) },
+    counts: a.counts,
+    touchpoints: todo.slice(0, 40).map(tp),
+    ...(todo.length > 40 ? { moreUntested: todo.length - 40 } : {}),
+    alreadyTested: a.touchpoints.filter((t) => !untested(t)).map((t) => t.label).slice(0, 30),
+    sequences: live.slice(0, 8).map(seqOut),
+    sequencesElsewhere: a.sequences.filter((q) => !live.includes(q) && q.status !== 'done').length,
+    findings: a.findings,
+    lastAction: a.lastAction,
+    session: { ...a.session, recent: a.session.recent.slice(-5) },
+  };
+}
+
 /** @param {{port?:number, map?:any, model?:any, tracesDir?:string, log?:(s:string)=>void}} opts */
 export function startServer(opts = {}) {
   const { port = 7717, host = '127.0.0.1', token = null, map = null, model = null, changed = null, tracesDir = 'traces', log = () => {} } = opts;
@@ -49,7 +83,7 @@ export function startServer(opts = {}) {
     if (!cur) return { ready: false, note: 'No tester session yet. Ask the tester to press Start in the TapGraph side panel with the local server connected.' };
     const a = /** @type {any} */ (advise(ctx, cur));
     if (a.ready) a.screen.code = idx.screensForRoute(a.screen.route).map((s) => ({ screen: s.id, source: s.source, reads: s.reads, guards: s.guards, variants: s.variants }));
-    return { seq, ...a, sessionId: cur.id, tester: { name: cur.meta?.tester || null, role: cur.meta?.role || null, build: cur.meta?.build || null, baseUrl: cur.baseUrl }, testers: sessions.size };
+    return { seq, ...(a.ready ? forAgent(a) : a), sessionId: cur.id, tester: { name: cur.meta?.tester || null, role: cur.meta?.role || null, build: cur.meta?.build || null, baseUrl: cur.baseUrl }, testers: sessions.size };
   };
   /**
    * Who is testing right now, and where. For the session `me`: what teammates have already pressed
