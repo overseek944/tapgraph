@@ -4,94 +4,168 @@
 <meta charset="utf-8">
 <title>TapGraph Co-pilot</title>
 <style>
-:root{--bg:#f4f5f8;--panel:#fff;--ink:#1c2230;--muted:#667085;--line:#d9dde6;--accent:#3550c8;--good:#1f8a5b;--warn:#b7791f;--crit:#c8372d}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13161d;--panel:#1b2029;--ink:#e6e9f0;--muted:#98a2b5;--line:#2e3542;--accent:#8ea2ff;--good:#4cc38a;--warn:#e0a84a;--crit:#f0766c}}
+:root{--bg:#f4f5f8;--panel:#fff;--ink:#1c2230;--muted:#5d6678;--line:#d9dde6;--accent:#3550c8;--good:#1f8a5b;--warn:#a86a12;--crit:#c8372d;--soft:#eef1fb}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#13161d;--panel:#1b2029;--ink:#e6e9f0;--muted:#a3acbd;--line:#2e3542;--accent:#8ea2ff;--good:#4cc38a;--warn:#e0a84a;--crit:#f0766c;--soft:#222a3a}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 button,input{font:inherit;color:inherit}
-header{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+header{position:sticky;top:0;z-index:2;background:var(--panel);border-bottom:1px solid var(--line);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 .grow{flex:1;min-width:0}
-button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 10px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-input[type=text]{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
-details.setup{font-size:12px}details.setup summary{cursor:pointer;color:var(--muted)}
-details.setup label{display:block;margin-top:6px;color:var(--muted)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
+input[type=text],input[type=password]{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.sub{color:var(--muted);font-size:12.5px}
+#status{font-size:14px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);display:inline-block;flex:none}
 .dot.on{background:var(--crit);animation:pulse 1.4s infinite}
 @keyframes pulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){.dot.on{animation:none}}
+/* the three drawers under the header: How to use, Settings, Report a bug */
+details.box{border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+details.box>summary{cursor:pointer;padding:6px 10px;font-weight:600;font-size:13px;list-style:none;display:flex;justify-content:space-between}
+details.box>summary::after{content:'▸';color:var(--muted)}details.box[open]>summary::after{content:'▾'}
+details.box>summary::-webkit-details-marker{display:none}
+details.box>.in{padding:0 10px 10px}
+details.box label{display:block;margin-top:8px;font-size:12.5px;color:var(--muted)}
+details.box h4{margin:12px 0 2px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.drawers{display:flex;flex-direction:column;gap:6px;padding:8px 12px 0}
+.warnbar{border:1px solid var(--crit);border-left-width:4px;border-radius:8px;padding:8px 10px;background:var(--panel)}
 main{padding:10px 12px 28px;display:flex;flex-direction:column;gap:10px}
 section{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
 section.alert{border-left:4px solid var(--crit)}section.agent{border-left:4px solid var(--accent)}section.seq{border-left:4px solid var(--warn)}
-h2{margin:0 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
-h3{margin:0;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+h2{margin:0 0 6px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:700}
+h3{margin:0;font-size:16px;font-weight:650;overflow-wrap:anywhere}
 p{margin:4px 0}
-.muted{color:var(--muted)}
-.pill{display:inline-block;font:500 10.5px ui-monospace,Menlo,Consolas,monospace;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-right:4px;white-space:nowrap}
+.lbl{margin:10px 0 2px;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.pill{display:inline-block;font:600 10.5px ui-monospace,Menlo,Consolas,monospace;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-right:5px;white-space:nowrap;vertical-align:1px}
 .pill.new{color:var(--crit)}.pill.seq{color:var(--warn)}.pill.ok{color:var(--good)}.pill.idle{color:var(--muted)}.pill.hz{color:var(--crit)}.pill.jr{color:var(--accent)}
 ul{list-style:none;margin:6px 0 0;padding:0}
 li{padding:6px 0;border-top:1px solid var(--line)}
 li:first-child{border-top:0}
-li .does{display:block;color:var(--muted);font-size:12px}
+li .does{display:block;color:var(--muted);font-size:12.5px}
+ul.dots,ol.plain{margin:4px 0 0;padding-left:18px}ul.dots{list-style:disc}
+ul.dots li,ol.plain li{border:0;padding:2px 0}
+ul.dots li.bug{color:var(--crit)}
+ol.howto{margin:6px 0 0;padding-left:20px}ol.howto li{border:0;padding:3px 0}ol.howto ul{list-style:disc;padding-left:18px;margin:2px 0}ol.howto ul li{padding:1px 0}
+ul.legend li{border:0;padding:2px 0}
+/* a scenario: numbered steps, done ones ticked, the next one marked */
+ol.steps{list-style:none;margin:4px 0 0;padding:0}
+ol.steps li{display:flex;gap:8px;align-items:flex-start;border:0;padding:3px 0}
+ol.steps .mk{flex:none;width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:var(--muted)}
+ol.steps li.done{color:var(--muted)}ol.steps li.done .mk{background:var(--good);border-color:var(--good);color:#fff}
+ol.steps li.next{font-weight:600}ol.steps li.next .mk{background:var(--warn);border-color:var(--warn);color:#fff}
+details.card{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;background:var(--panel)}
+details.card>summary{cursor:pointer;list-style:none}details.card>summary::-webkit-details-marker{display:none}
+details.card .title{font-weight:650;margin-top:2px}
+details.card>summary .more::after{content:'Show steps ▸'}details.card[open]>summary .more::after{content:'Hide ▾'}
+.more{color:var(--accent);font-size:12.5px}
+.need{background:var(--soft);border-radius:6px;padding:4px 8px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
 .stats b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
-.stats span{font-size:11px;color:var(--muted)}
+.stats span{font-size:12px;color:var(--muted)}
+ul.meter li{display:grid;grid-template-columns:1fr auto;gap:2px 8px;border:0;padding:3px 0}
+ul.meter li b{font-variant-numeric:tabular-nums}
+ul.meter .bar{grid-column:1/-1;margin:0}
 .bar{height:5px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;background:var(--warn)}
 ol{margin:6px 0 0;padding-left:20px}
-.empty{color:var(--muted);text-align:center;padding:24px 8px}
-button.chip{border-radius:999px;padding:1px 9px;font-size:12px;margin:2px 4px 2px 0}button.chip.on{background:var(--good);border-color:var(--good);color:#fff}
+.empty{padding:16px 14px}
+button.chip{border-radius:999px;padding:2px 10px;font-size:12.5px;margin:2px 4px 2px 0}button.chip.on{background:var(--good);border-color:var(--good);color:#fff}
 li .also{color:var(--warn)}
-ul.path li{padding:4px 0}ul.path button{padding:1px 7px;font-size:11px}ul.path li.note{color:var(--accent)}
-button.link{border:0;background:none;color:var(--accent);padding:0;font-size:12px}
-  .does.probe{display:block;margin-top:4px;padding:4px 6px;border-left:2px solid var(--warn, #b7791f);background:rgba(183,121,31,.07)}
-  .does.probe.seen{opacity:.6;border-left-color:var(--good, #2f855a)}
-  table.combo{border-collapse:collapse;width:100%;font-size:12px;margin-top:6px}
-  table.combo th,table.combo td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line, #ddd);vertical-align:top}
-  table.combo th{font-weight:600}
-  table.combo tr.seen td{opacity:.55}
-  ol.route{margin:6px 0 4px 18px;padding:0}
-  ol.route li{margin:2px 0}
-  textarea{width:100%;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit;resize:vertical}
-  details.why{margin-top:4px}
-  details.why > summary{cursor:pointer;font-size:12px}
+ul.path li{padding:4px 0}ul.path button{padding:1px 7px;font-size:11.5px}ul.path li.note{color:var(--accent)}
+button.link{border:0;background:none;color:var(--accent);padding:0;font-size:12.5px}
+.does.probe{display:block;margin-top:4px;padding:4px 6px;border-left:2px solid var(--warn);background:rgba(183,121,31,.07)}
+.does.probe.seen{opacity:.6;border-left-color:var(--good)}
+table.combo{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:6px}
+table.combo th,table.combo td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+table.combo th{font-weight:600}
+table.combo tr.seen td{opacity:.55}
+ol.route{margin:6px 0 4px 18px;padding:0}
+ol.route li{margin:2px 0;border:0;padding:1px 0}
+textarea{width:100%;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit;resize:vertical}
+details.why{margin-top:6px}
+details.why>summary{cursor:pointer;font-size:12.5px;color:var(--muted)}
 </style>
 </head>
 <body>
 <header>
   <div class="row">
-    <span class="dot" id="dot"></span><strong class="grow" id="status">Not recording</strong>
+    <span class="dot" id="dot"></span>
+    <div class="grow"><strong id="status">Not recording</strong><div class="sub" id="conn">Not connected</div></div>
     <button id="start" class="primary" type="button">Start</button>
     <button id="stop" type="button">Stop</button>
   </div>
-  <details class="setup" id="setup">
-    <summary>Session, map and export</summary>
-    <label for="tester">Tester</label><input type="text" id="tester" placeholder="your name">
-    <label for="build">Build or ticket</label><input type="text" id="build" placeholder="e.g. 2.14.0-rc1">
-    <label for="role">Role you are signed in as (scenarios are counted per role)</label><input type="text" id="role" list="roles" placeholder="e.g. admin"><datalist id="roles"></datalist>
-    <label for="server">TapGraph server (optional: lets an AI agent follow along, and a team see who is where)</label><input type="text" id="server" placeholder="http://127.0.0.1:7717">
-    <label for="token">Team token (only for a shared server)</label><input type="password" id="token" placeholder="leave empty for a server on this computer" autocomplete="off">
-    <div class="row" style="margin-top:8px">
-      <button id="connect" type="button">Connect</button>
-      <button id="load-map" type="button">Load map…</button>
-      <button id="load-model" type="button">Load code model…</button>
-    </div>
-    <div class="row" style="margin-top:6px"><button id="export" type="button">Export trace</button><button id="clear" type="button">Clear session</button><button id="open-path" type="button">Open a saved path…</button></div>
-    <p class="muted" id="loaded"></p>
-    <input type="file" id="file-map" accept=".json" hidden><input type="file" id="file-model" accept=".json" hidden><input type="file" id="file-path" accept=".json" hidden>
-  </details>
+  <div id="site-warn" class="warnbar" hidden></div>
 </header>
-<details class="setup" id="bugbox">
-    <summary>Report a bug</summary>
-    <label for="bug-title">What is wrong, in one line</label><input type="text" id="bug-title" placeholder="e.g. Total is wrong after removing the coupon">
-    <label for="bug-actual">What happened (optional)</label><textarea id="bug-actual" rows="2"></textarea>
-    <label for="bug-expected">What you expected (optional)</label><textarea id="bug-expected" rows="2"></textarea>
-    <div class="row" style="margin-top:6px"><button id="bug-download" class="primary" type="button">Save report</button><button id="bug-copy" type="button">Copy as text</button></div>
-    <p class="muted" id="bug-status">Your steps, the requests and any errors are filled in for you. Save report also takes a picture of the page and saves the session, so the report can be replayed.</p>
+<div class="drawers">
+  <details class="box" id="help">
+    <summary>How to use</summary>
+    <div class="in">
+      <ol class="howto">
+        <li>Open the site you are testing <b>in this tab</b> and sign in.</li>
+        <li>First time only: open <b>Settings</b> below and press <b>Connect</b>.</li>
+        <li>In <b>Settings</b>, type the <b>role</b> you signed in as.</li>
+        <li>Press <b>Start</b>, then use the app as you normally would.</li>
+        <li>Work down this panel, top to bottom:
+          <ul>
+            <li><b>Scenarios</b>: follow the numbered steps. <b>✓</b> done, <b>➜</b> do this next.</li>
+            <li><b>To test on this screen</b>: press each control marked NOT TESTED.</li>
+            <li><b>Page states</b>: tick each one once you have seen it.</li>
+            <li><b>Where next</b>: press <b>Guide me</b> to be led somewhere untested.</li>
+          </ul>
+        </li>
+        <li>Something wrong? Open <b>Report a bug</b>. Your steps are filled in for you.</li>
+        <li>Press <b>Stop</b> when you finish.</li>
+      </ol>
+      <h4>Labels on controls</h4>
+      <ul class="legend">
+        <li><span class="pill new">NOT TESTED</span> nobody has pressed it</li>
+        <li><span class="pill new">ROBOT ONLY</span> only the crawler pressed it, no person yet</li>
+        <li><span class="pill seq">TRY NOW</span> tested, but never right after what you just did</li>
+        <li><span class="pill ok">DONE</span> you pressed it in this session</li>
+        <li><span class="pill idle">TESTED</span> someone tested it before</li>
+      </ul>
+      <h4>Good to know</h4>
+      <ul class="dots">
+        <li>The panel never clicks in your app. The one exception is <b>Return here</b>, which replays your own steps.</li>
+        <li>What you type into fields is never recorded.</li>
+        <li>Only the site you pressed Start on is recorded. Other tabs and sites are not.</li>
+      </ul>
+    </div>
   </details>
-<main id="main"><div class="empty">Open the app you are testing in this tab and press Start.</div></main>
+  <details class="box" id="setup">
+    <summary>Settings</summary>
+    <div class="in">
+      <h4>Connect</h4>
+      <label for="server">TapGraph server (lets the AI co-pilot follow along, and a team see who is where)</label><input type="text" id="server" placeholder="http://127.0.0.1:7717">
+      <label for="token">Team token (only for a shared server)</label><input type="password" id="token" placeholder="leave empty for a server on this computer" autocomplete="off">
+      <div class="row" style="margin-top:8px"><button id="connect" class="primary" type="button">Connect</button></div>
+      <p class="sub" id="loaded"></p>
+      <h4>About you</h4>
+      <label for="role">Role you are signed in as (scenarios are counted per role)</label><input type="text" id="role" list="roles" placeholder="e.g. Store manager"><datalist id="roles"></datalist>
+      <label for="tester">Your name</label><input type="text" id="tester" placeholder="shown to teammates">
+      <label for="build">Build or ticket (optional)</label><input type="text" id="build" placeholder="e.g. 2.14.0-rc1">
+      <h4>Without a server</h4>
+      <div class="row" style="margin-top:4px"><button id="load-map" type="button">Load map…</button><button id="load-model" type="button">Load code model…</button></div>
+      <h4>This session</h4>
+      <div class="row" style="margin-top:4px"><button id="export" type="button">Export trace</button><button id="clear" type="button">Clear session</button><button id="open-path" type="button">Open a saved path…</button></div>
+      <input type="file" id="file-map" accept=".json" hidden><input type="file" id="file-model" accept=".json" hidden><input type="file" id="file-path" accept=".json" hidden>
+    </div>
+  </details>
+  <details class="box" id="bugbox">
+    <summary>Report a bug</summary>
+    <div class="in">
+      <label for="bug-title">What is wrong, in one line</label><input type="text" id="bug-title" placeholder="e.g. Total is wrong after removing the coupon">
+      <label for="bug-actual">What happened (optional)</label><textarea id="bug-actual" rows="2"></textarea>
+      <label for="bug-expected">What you expected (optional)</label><textarea id="bug-expected" rows="2"></textarea>
+      <div class="row" style="margin-top:6px"><button id="bug-download" class="primary" type="button">Save report</button><button id="bug-copy" type="button">Copy as text</button></div>
+      <p class="sub" id="bug-status">Your steps, the requests and any errors are filled in for you. Save report also takes a picture of the page and saves the session, so the report can be replayed.</p>
+    </div>
+  </details>
+</div>
+<main id="main"></main>
 <script type="module" src="panel.js"></script>
 </body>
 </html>

@@ -180,22 +180,24 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
     await panel.goto(`chrome-extension://${new URL(sw.url()).host}/panel.html`);
     await panel.getByText('You are on').waitFor({ timeout: 8000 });
     const text = await panel.locator('#main').innerText();
-    assert.match(text, /YOU ARE IN THE MIDDLE OF[\s\S]*Coupon outlives the item it was applied to/i);
-    assert.match(text, /press Continue shopping on Cart/);
-    assert.match(text, /NEVER TESTED\s*Continue shopping/);          // nobody on the team has pressed it from the empty cart
-    assert.match(text, /WHOLE APP, FROM THE CODE[\s\S]*\/4 risky sequences/i);
+    assert.match(text, /SCENARIOS IN PROGRESS[\s\S]*Coupon outlives the item it was applied to/i);
+    // every step of the scenario, done ones ticked and the next one marked, not only the next press
+    assert.match(text, /✓\s*Press Apply coupon on Cart[\s\S]*✓\s*Press Remove[\s\S]*➜\s*Open Continue shopping[\s\S]*Press Add to cart on Products/);
+    assert.match(text, /WHAT TO CHECK[\s\S]*A blank or stale page is the bug/i);
+    assert.match(text, /NOT TESTED\s*Continue shopping/);          // nobody on the team has pressed it from the empty cart
+    assert.match(text, /WHOLE APP, FROM THE CODE[\s\S]*Risky scenarios\s*\d+\/4/i);
     // the tester ticks the situation in front of them: the empty cart is one of the cart's three variants
-    assert.match(text, /0\/5 screen variants/);
+    assert.match(text, /Page states\s*0\/5/);
     await panel.locator('button.chip', { hasText: 'empty' }).click();
     await panel.locator('button.chip.on', { hasText: 'empty' }).waitFor({ timeout: 5000 });
-    assert.match(await panel.locator('#main').innerText(), /1\/5 screen variants/);
+    assert.match(await panel.locator('#main').innerText(), /Page states\s*1\/5/);
     // "Where next": the nearest places with something untested, and how to get there from the empty cart
     assert.match(text, /WHERE NEXT[\s\S]*steps? away/i);
     await panel.locator('[data-guide]').first().click();
     await panel.getByText('Guiding you to').waitFor({ timeout: 5000 });
     assert.match(await panel.locator('#main').innerText(), /GUIDING YOU TO[\s\S]*press /i);
     await panel.locator('#guide-stop').click();
-    await panel.getByText('Where next').waitFor({ timeout: 5000 });
+    await panel.getByRole('heading', { name: 'Where next' }).waitFor({ timeout: 5000 });
     await page.waitForTimeout(400);
     assert.ok(await page.locator('[data-tapgraph-overlay] > div').count() >= 1, 'untested touch points are outlined on the page');
     // finishing the risky sequence trips the planted bug, and the panel says so with steps
@@ -210,7 +212,7 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
 
     // The journal has every step. "Return here" starts over and presses the tester's own steps again,
     // stopping for the one thing it cannot do: typing.
-    assert.match(after, /YOUR PATH · 8 steps/i);
+    assert.match(after, /YOUR STEPS · 8/i);
     await panel.locator('[data-return]').nth(3).click();              // step 4: Click "Apply coupon"
     await panel.getByText('Your turn:').waitFor({ timeout: 15000 });
     assert.match(await panel.locator('#main').innerText(), /fill in “Coupon code”/);
@@ -234,10 +236,10 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
 
     // Things to try on one control, written from the code behind it. Only the tester can tick them.
     await panel.getByText('Type save10 in lower case').waitFor({ timeout: 10000 });
-    assert.match(await panel.locator('#main').innerText(), /0\/3 things to try/);
+    assert.match(await panel.locator('#main').innerText(), /Inputs to try\s*0\/3/);
     await panel.locator('.probe', { hasText: 'Type save10 in lower case' }).locator('button').click();
     await panel.locator('.probe.seen', { hasText: 'Type save10 in lower case' }).waitFor({ timeout: 5000 });
-    assert.match(await panel.locator('#main').innerText(), /1\/3 things to try/);
+    assert.match(await panel.locator('#main').innerText(), /Inputs to try\s*1\/3/);
     // A form whose controls have options: every pair of values, in the fewest rows (3 x 2 = 6 here).
     await page.bringToFront();
     await page.getByRole('button', { name: 'Checkout' }).click();
@@ -283,6 +285,17 @@ test('co-pilot side panel: live advice from the team map and the code model, wit
       const tm = await (await fetch(hub.url + '/team', { headers: { 'x-tapgraph-token': 'sesame' } })).json();
       assert.equal(tm.testers.length, 2, 'the hub has my session and the teammate');
     } finally { hub.close(); }
+
+    // Only the site recording started on is recorded: the same tab on another site adds nothing, and the panel says so.
+    await page.bringToFront();
+    await page.goto(url.replace('localhost', '127.0.0.1'));          // same app, but another origin to the browser
+    await page.getByRole('link', { name: 'Enamel mug' }).waitFor();
+    await page.waitForTimeout(800);
+    const before = (await sw.evaluate(() => self.exportTrace())).events.length;
+    await page.getByRole('link', { name: 'Enamel mug' }).click();
+    await page.waitForTimeout(900);
+    assert.equal((await sw.evaluate(() => self.exportTrace())).events.length, before, 'nothing is recorded off the site');
+    await panel.getByText('Not recording this page.').waitFor({ timeout: 8000 });
   } finally { server.close(); if (context) await context.close(); }
 });
 

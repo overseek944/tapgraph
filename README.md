@@ -15,7 +15,7 @@ Flow bugs ("click Y, land on X, click this, then this, and it breaks") survive u
 What the tester sees while testing:
 
 - every touch point on the current screen marked **never tested / crawler only / tested / done by you / try now** (tested, but never right after what you just did), and outlined on the page;
-- "**You are in the middle of**: *Coupon outlives the item it was applied to*, 2/5. Next: press Continue shopping. Why: `removeLine()` nulls `coupon.lineId`… Watch for: a blank cart";
+- "**Scenarios in progress**: *Coupon outlives the item it was applied to*, 2 of 5 steps done: ✓ Press Apply coupon, ✓ Press Remove, ➜ Open Continue shopping, 4 Press Add to cart, 5 Open Cart. Why: `removeLine()` nulls `coupon.lineId`… Watch for: a blank cart";
 - "**Something went wrong**": the JS error or failed request the moment it happens, with the steps and a copy-ready bug report;
 - next to each touch point, **what else it may change** ("May also change: Cart, Checkout"), and a *check the effect* reminder until they have looked;
 - **their own path**, step by step: copy exact steps at any point for a ticket, add a note, or **return to any earlier point** (the tool presses their recorded steps again and hands over only for typing);

@@ -149,7 +149,7 @@ try {
       tracesDir: flags.traces || 'traces', log: (m) => console.error(m),
       host: flags.host === true || !flags.host ? '127.0.0.1' : String(flags.host), token: flags.token && flags.token !== true ? String(flags.token) : null,
     });
-    console.error(`TapGraph hub on ${hub.url}  (map: ${flags.map || 'none'}, code model: ${flags.model || 'none'})\nIn the side panel: open "Session, map and export" and press Connect. Ctrl+C to stop.`);
+    console.error(`TapGraph hub on ${hub.url}  (map: ${flags.map || 'none'}, code model: ${flags.model || 'none'})\nIn the side panel: open Settings and press Connect. Ctrl+C to stop.`);
     process.on('SIGINT', () => { hub.close(); process.exit(0); });
   } else if (cmd === 'mcp') {
     const { runMcp } = await import('../src/server/mcp.js');

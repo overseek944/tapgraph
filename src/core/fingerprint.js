@@ -48,7 +48,10 @@ export const DEFAULT_CONFIG = {
 export { hash };
 
 const ID_SEGMENT = /^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|[0-9a-f]{16,}|[A-Za-z0-9_-]{20,})$/;
-const normPath = (p) => p.split('/').map((s) => (ID_SEGMENT.test(s) ? ':id' : s)).join('/') || '/';
+// A long page name made of plain words (/authorization-attention, /services-and-categories) is a page, not an id:
+// treating every 20+ character segment as an id merged a real app's distinct pages into one /admin/:id.
+const WORDS = /^[a-z]+(?:[-_][a-z]+)+$/;
+const normPath = (p) => p.split('/').map((s) => (ID_SEGMENT.test(s) && !WORDS.test(s) ? ':id' : s)).join('/') || '/';
 
 /** @param {string} url @param {any} cfg */
 export function routeOf(url, cfg = DEFAULT_CONFIG) {

@@ -3,7 +3,7 @@
 The tester tests. Beside them, in Chrome's side panel, TapGraph follows every action and what the app did back, and answers three questions all the time:
 
 - **Where am I, and has anyone tested this?** Each touch point on the current screen is marked: never tested, crawler only, tested, done by you, or *try now* (tested, but never right after what you just did). Untested ones are outlined on the page itself.
-- **What am I in the middle of?** Journeys and risky sequences from the code model, with the next step and what to watch for.
+- **What am I in the middle of?** Journeys and risky scenarios from the code model, every step numbered (done ✓, next ➜), and a checklist of what to look at.
 - **Did something just break?** JS errors and failed requests appear at once with the exact steps and a copy-ready bug report.
 
 It also keeps the tester's **journal**:
@@ -72,7 +72,7 @@ npx tapgraph build traces/*.json -o graph.json
 
 ## Every test session
 
-**Tester alone (no agent, no server).** Open the side panel → *Session, map and export* → **Load map…** (`graph.json`) and **Load code model…** (`expected-model.json`) once; they are remembered. Enter the **role** you are signed in as: scenarios are counted once per role that can reach them, so the same button pressed as admin and as member are two ticks. Open the app, press **Start**, test. Press **Export trace** at the end and put the file in the team's `traces/` folder.
+**Tester alone (no agent, no server).** Open the side panel → *Settings* → **Load map…** (`graph.json`) and **Load code model…** (`expected-model.json`) once; they are remembered. Enter the **role** you are signed in as: scenarios are counted once per role that can reach them, so the same button pressed as admin and as member are two ticks. Open the app, press **Start**, test. Press **Export trace** at the end and put the file in the team's `traces/` folder.
 
 **Tester + agent.**
 
@@ -87,7 +87,9 @@ claude mcp add --scope project tapgraph -- npx tapgraph mcp
 claude            # then: /tapgraph-copilot   (or paste agent/COPILOT.md)
 ```
 
-In the side panel: *Session, map and export* → **Connect** (default `http://127.0.0.1:7717`; this also loads the map and model) → **Start**. Hints from the agent appear in the panel under "Agent".
+In the side panel: *Settings* → **Connect** (default `http://127.0.0.1:7717`; this also loads the map and model) → **Start**. Hints from the agent appear at the top of the panel as a **Co-pilot suggestion**: numbered steps to do and a checklist of what to look at.
+
+The panel only records the site you pressed **Start** on. Press Start on a tab that is not the site the map was made on and it asks first; a recorded tab that wanders to another site shows *Not recording this page* until it comes back.
 
 After sessions: `npx tapgraph build traces/*.json -o graph.json` folds everyone's sessions into the map; the next tester sees less red.
 

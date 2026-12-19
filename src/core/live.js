@@ -128,6 +128,12 @@ export function advise(ctx, trace) {
       changed: !!ctx.changed && (ctx.changed.hazards || []).includes(seq.id),
       total: seq.steps.length, done, status: done >= seq.steps.length ? 'done' : done ? 'in-progress' : 'open',
       next: next ? { screen: nextScreen?.name || next.screen, touch: next.touch || null, here } : null,
+      // every step, so a tester can read the whole scenario before starting it, not only the next press
+      steps: seq.steps.map((s, i) => ({
+        screen: idx.byId.get(s.screen)?.name || s.screen, touch: s.touch || null, dialog: s.dialog || null, done: i < done,
+        // button, field, link, tab… so the step can say "fill in" or "open" rather than "press" for everything
+        kind: (s.touch && (idx.onScreen.get(s.screen) || []).find((x) => x.tp.name === s.touch)?.tp.kind) || null,
+      })),
     };
   });
   // Cause → effect: actions in this session that changed something the tester has not yet looked at elsewhere.

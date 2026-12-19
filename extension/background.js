@@ -83,18 +83,23 @@ async function forward(session, ev) {
   }).catch(() => {});
 }
 
+const originOf = (u) => { try { return new URL(u).origin; } catch { return ''; } };
+/** The recorded tab, on the site recording started on. A tester who opens their mail in the same tab is not recorded. */
+const recorded = (session, sender) => !!(session && session.active && sender.tab && sender.tab.id === session.tabId
+  && originOf(sender.url || sender.tab.url || '') === originOf(session.baseUrl));
+
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   (async () => {
     const { session } = await get('session');
     if (msg.type === 'event') {
-      if (session && session.active && sender.tab && sender.tab.id === session.tabId) {
+      if (recorded(session, sender)) {
         await loadCache(session);
         await addEvent(session, `ev:${session.id}:${pad(msg.ev.ts, 14)}:${pad(msg.ev.n || 0, 7)}`, msg.ev);
         forward(session, msg.ev);
       }
       return respond(true);
     }
-    if (msg.type === 'is-recording') return respond({ recording: !!(session && session.active && sender.tab && sender.tab.id === session.tabId) });
+    if (msg.type === 'is-recording') return respond({ recording: recorded(session, sender) });
     if (msg.type === 'start') return respond(await startRecording(msg.tabId, msg.meta));
     if (msg.type === 'stop') return respond(await stopRecording());
     if (msg.type === 'export') return respond(await exportTrace());
